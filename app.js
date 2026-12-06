@@ -54,7 +54,7 @@ let tiers = {}; // só para admins: { "u:<pessoa>": 1..3, "e:<inscrição>": 1..
 let rateAvg = {}; // { [userId]: { geral, ataque, defesa, saque, votos } } só organizadores
 let guestAvg = {}, guestRated = new Set(); // convidados/avulsos, pela chave do nome
 const gKey = (n) => String(n || "").trim().toLowerCase();
-let ratePending = [], ratePlayers = [], favIds = [], avoidIds = [], avoidPairs = [], rateScores = {}, rateDraft = {}; // avaliação dos jogadores
+let ratePending = [], ratePlayers = [], rateScores = {}, rateDraft = {}; // avaliação dos jogadores
 let route = parseRoute(), authTab = "login", adminTab = "lists";
 let channel = null;
 
@@ -122,8 +122,6 @@ async function refresh() {
     if (me && me.is_admin) {
       const m = await sb.from("profiles").select("*").order("created_at");
       if (!m.error) members = m.data || [];
-      const t = await sb.from("tiers").select("key,tier");
-      if (!t.error) tiers = Object.fromEntries((t.data || []).map((x) => [x.key, x.tier]));
     }
   } catch (e) { toast(errMsg(e)); }
   if ((route.name === "ranking" || route.name === "poll") && approved()) loadRanking();
@@ -486,7 +484,7 @@ function viewAdmin() {
     const people = members.filter((m) => m.status !== "pending").sort((a, b) => a.name.localeCompare(b.name, "pt-BR"));
     body = `<ol class="rows card flush">${people.map((m) => `<li><div class="rowbtn plain">
         <span class="who"><b>${esc(m.name)}</b>${realEmail(m.email) ? `<small>${esc(m.email)}</small>` : ""}${m.is_admin ? ` <span class="pill confirmed">admin</span>` : ""}${m.monthly ? ` <span class="pill informed">mensalista</span>` : ""}${m.status === "rejected" ? ` <span class="pill no">bloqueado</span>` : ""}
-          ${m.status === "approved" ? tierPicker("u:" + m.id) : ""}</span>
+</span>
         <span class="mini-acts">${m.id === uid() ? `<span class="small muted">você</span>` : `
           ${m.status === "approved"
             ? `<button class="btn sm ghost" data-act="setAdmin" data-id="${m.id}" data-val="${m.is_admin ? "0" : "1"}" ${m.is_admin ? 'data-confirm="Tirar admin?"' : ""}>${m.is_admin ? "Tirar admin" : "Tornar admin"}</button>
@@ -884,14 +882,12 @@ function shuffle(arr) {
 }
 // ---------- avaliação dos jogadores ----------
 async function loadRatings() {
-  const [p, f, all, av, avg, gr, ga] = await Promise.all([sb.rpc("rating_pending"), sb.from("favorites").select("fav").eq("player", uid()), sb.rpc("rating_players"), sb.from("avoids").select("player,other"), sb.rpc("rating_averages"), sb.rpc("my_guest_rated"), sb.rpc("guest_averages")]);
+  const [p, all, avg, gr, ga] = await Promise.all([sb.rpc("rating_pending"), sb.rpc("rating_players"), sb.rpc("rating_averages"), sb.rpc("my_guest_rated"), sb.rpc("guest_averages")]);
   if (!gr.error) guestRated = new Set((gr.data || []).map((x) => gKey(x.name)));
   if (!ga.error) guestAvg = Object.fromEntries((ga.data || []).map((x) => [gKey(x.name), { name: x.name, gender: x.gender, geral: x.geral == null ? null : Number(x.geral), ataque: Number(x.ataque), defesa: Number(x.defesa), saque: Number(x.saque), votos: Number(x.votos) }]));
   if (!avg.error) rateAvg = Object.fromEntries((avg.data || []).map((x) => [x.user_id, { geral: Number(x.geral), ataque: Number(x.ataque), defesa: Number(x.defesa), saque: Number(x.saque), votos: Number(x.votos) }]));
-  if (!av.error) { const rows = av.data || []; avoidIds = rows.filter((x) => x.player === uid()).map((x) => x.other); avoidPairs = me && me.is_admin ? rows : []; }
   if (!p.error) ratePending = p.data || [];
   if (!all.error) ratePlayers = all.data || [];
-  if (!f.error) favIds = (f.data || []).map((x) => x.fav);
   if (me && me.is_admin) {
     const s = await sb.rpc("rating_scores");
     if (!s.error) rateScores = Object.fromEntries((s.data || []).map((x) => [x.user_id, { ...x, votos: Number(x.votos), rated: Number(x.rated), favs: Number(x.favs) }]));
@@ -937,19 +933,6 @@ function viewRate() {
       ${RATE_ITEMS.map(starsRow).join("")}
       <button class="btn lg" data-act="sendRate" data-id="${p.id}">Confirmar voto</button>
     </section>` : `<section class="card"><h2 class="h2">Tudo avaliado ✅</h2><p class="muted">Quando alguém novo entrar no racha, aparece aqui para você avaliar.</p></section>`;
-  const people = ratePlayers.filter((c) => c.id !== uid()).map((c) => ({ user_id: c.id, name: c.name }));
-  const favCard = `<section class="card">
-      <h2 class="h2">💚 Com quem você mais curte jogar?</h2>
-      <p class="small muted">Até 5 pessoas. Também é secreto e dá para mudar quando quiser.</p>
-      <div class="fav-grid">${people.map((c) => `<button type="button" class="fav ${favIds.includes(c.user_id) ? "on" : ""}" data-act="toggleFav" data-id="${c.user_id}" aria-pressed="${favIds.includes(c.user_id)}">${esc(c.name)}</button>`).join("")}</div>
-      <button class="btn ghost" data-act="saveFavs">Salvar favoritos (${favIds.length}/5)</button>
-    </section>`;
-  const avoidCard = `<section class="card">
-      <h2 class="h2">🚫 Prefere não cair no mesmo time com…</h2>
-      <p class="small muted">Até 3 pessoas. É secreto: ninguém fica sabendo.</p>
-      <div class="fav-grid">${people.map((c) => `<button type="button" class="fav avoid ${avoidIds.includes(c.user_id) ? "on" : ""}" data-act="toggleAvoid" data-id="${c.user_id}" aria-pressed="${avoidIds.includes(c.user_id)}">${esc(c.name)}</button>`).join("")}</div>
-      <button class="btn ghost" data-act="saveAvoids">Salvar (${avoidIds.length}/3)</button>
-    </section>`;
   return `<section class="intro"><span class="eyebrow">Voto secreto</span><h1 class="title">Avaliar jogadores</h1></section>${rateCard}`;
 }
 // convidados das listas recentes + os que já têm cadastro
@@ -962,7 +945,6 @@ function adminNotes() {
   const rows = Object.values(rateScores).sort((a, b) => (Number(b.geral) || -1) - (Number(a.geral) || -1));
   const total = rows.length;
   const f = (v) => (v == null ? "—" : Number(v).toFixed(1));
-  const favTop = rows.filter((r) => r.favs > 0).sort((a, b) => b.favs - a.favs);
   return `<section class="card">
     <h2 class="h2">Notas <small>média de todos os votos</small></h2>
     <p class="small muted">Geral = média de ataque, defesa e saque. "Própria" = nota que a pessoa deu a si mesma. Toque em M/F para definir o gênero (usado para dividir os times).</p>
@@ -982,13 +964,6 @@ function adminNotes() {
         <td>${f(g.votos ? g.ataque : null)}</td><td>${f(g.votos ? g.defesa : null)}</td><td>${f(g.votos ? g.saque : null)}</td><td><b>${f(g.geral)}</b></td><td>${g.votos || 0}</td></tr>`).join("")}
     </table></div>` : `<p class="muted">Nenhum convidado nas listas.</p>`}
   </section>
-  <section class="card"><h2 class="h2">💚 Mais escolhidos para jogar junto</h2>
-    ${favTop.length ? `<ol>${favTop.map((r) => `<li>${esc(r.name)} <small class="muted">${plural(r.favs, "voto", "votos")}</small></li>`).join("")}</ol>` : `<p class="muted">Ninguém escolheu ainda.</p>`}
-  </section>
-  <section class="card"><h2 class="h2">🚫 Blacklist <small>${avoidPairs.length} pedido(s)</small></h2>
-    <p class="small muted">Quem pediu para não cair no mesmo time de quem. O sorteio já separa esses pares quando dá.</p>
-    ${avoidPairs.length ? `<ol>${avoidPairs.map((p) => `<li>${esc((rateScores[p.player] || {}).name || "?")} → ${esc((rateScores[p.other] || {}).name || "?")}</li>`).join("")}</ol>` : `<p class="muted">Nenhum pedido.</p>`}
-  </section>
   <section class="card"><h2 class="h2">🗳️ Votos individuais</h2>
     <p class="small muted">Quem votou em quem, com as notas. Só organizadores veem.</p>
     <button class="btn ghost" data-act="loadVoteLog">Mostrar votos</button><div id="voteLog"></div>
@@ -1005,7 +980,8 @@ const TIER_NAMES = { 1: "Iniciante", 2: "Meia bomba", 3: "Os melhores" };
 const tierKey = (e) => (e.kind === "membro" ? "u:" + e.user_id : "e:" + e.id);
 const tierOf = (e) => tiers[tierKey(e)] || 2; // sem classificação conta como meia bomba
 // Força no sorteio: média das avaliações (1 a 5); sem votos, usa o tier (1→2, 2→3, 3→4).
-const scoreOf = (e) => { const r = e.kind === "membro" ? rateScores[e.user_id] : guestAvg[gKey(e.name)]; return r && r.geral != null ? Number(r.geral) : tierOf(e) + 1; };
+const scoreOf = (e) => { const r = e.kind === "membro" ? rateScores[e.user_id] : guestAvg[gKey(e.name)]; return r && r.geral != null ? Number(r.geral) : 3; }; // sem votos = 3 (meio da escala)
+const votesOf = (e) => { const r = e.kind === "membro" ? rateScores[e.user_id] : guestAvg[gKey(e.name)]; return r && r.geral != null ? Number(r.votos) : 0; };
 const genderOf = (e) => { if (e.kind !== "membro") { const g = guestAvg[gKey(e.name)]; return (g && g.gender) || ""; } const r = rateScores[e.user_id]; if (r && r.gender) return r.gender; const m = members.find((x) => x.id === e.user_id); return (m && m.gender) || ""; };
 function tierPicker(key) {
   const cur = tiers[key];
@@ -1016,18 +992,7 @@ function tierPicker(key) {
 // Um levantador por time (sorteado entre os marcados). O resto vai do melhor para o
 // iniciante, cada um para o time mais fraco no momento (empate = sorteio).
 // Mulheres primeiro, cada uma para o time com menos mulheres; assim elas ficam divididas por igual.
-// Conflito = um dos dois pediu para não cair no mesmo time que o outro.
-function avoidConflicts(e, ids, byId) {
-  if (e.kind !== "membro") return 0;
-  let c = 0;
-  for (const id of ids) {
-    const o = byId[id];
-    if (!o || o.kind !== "membro") continue;
-    if (avoidPairs.some((p) => (p.player === e.user_id && p.other === o.user_id) || (p.player === o.user_id && p.other === e.user_id))) c++;
-  }
-  return c;
-}
-// Faz várias tentativas e fica com a de menos conflitos da blacklist; empate = times mais parelhos.
+// Faz várias tentativas e fica com a de times mais parelhos.
 function drawTeams(main, n, tierFn = () => 2, genderFn = () => "", conflictFn = () => 0) {
   let best = null;
   for (let i = 0; i < 60; i++) {
@@ -1098,16 +1063,15 @@ function teamsSheet(l) {
   const ready = full && marked >= n;
   const why = !full ? `A lista precisa estar completa para sortear (${main.length}/${spots}).`
     : marked < n ? `Marque pelo menos ${n} levantadores. Faltam ${n - marked}.` : `Pronto! ${n} times de ${Math.floor(main.length / n)}, um levantador em cada.`;
-  const unrated = main.filter((e) => !tiers[tierKey(e)] && !(e.kind === "membro" && rateScores[e.user_id] && rateScores[e.user_id].votos > 0)).length;
+  const unrated = main.filter((e) => !votesOf(e)).length;
   return `<h2 class="h2">Sortear times</h2>
-  <p class="small muted">Marque os <b>levantadores</b> (LEV). A força de cada um vem da <b>média das avaliações</b> (ataque, defesa e saque). Quem ainda não tem voto usa o <b>tier</b>: <b>1</b> iniciante, <b>2</b> meia bomba, <b>3</b> os melhores. As mulheres são divididas por igual entre os times. Só organizadores veem notas e tiers.</p>
+  <p class="small muted">Marque os <b>levantadores</b> (LEV). A força de cada um vem da <b>média das avaliações</b> (ataque, defesa e saque). As mulheres são divididas por igual entre os times. Só organizadores veem as notas.</p>
   <ol class="rows card flush">${main.map((e) => `<li><div class="rowbtn plain prow">
-    <span class="who"><b>${esc(e.name)}</b>${e.kind !== "membro" ? `<small>${e.kind === "convidado" ? "convidado" : "avulso"}</small>` : `<small>${genderOf(e) || "?"} · ${rateScores[e.user_id] && rateScores[e.user_id].votos > 0 ? "nota " + scoreOf(e).toFixed(1) + " (" + rateScores[e.user_id].votos + " votos)" : "sem votos"}</small>`}</span>
+    <span class="who"><b>${esc(e.name)}</b><small>${e.kind !== "membro" ? (e.kind === "convidado" ? "convidado · " : "avulso · ") : ""}${genderOf(e) || "?"} · ${votesOf(e) ? "nota " + scoreOf(e).toFixed(1) + " (" + votesOf(e) + " votos)" : "sem votos"}</small></span>
     <span class="mini-acts">
       <button type="button" class="pick ${e.is_setter ? "on" : ""}" data-act="toggleSetter" data-list="${l.id}" data-id="${e.id}" aria-pressed="${e.is_setter ? "true" : "false"}">LEV</button>
-      ${tierPicker(tierKey(e))}
     </span></div></li>`).join("")}</ol>
-  ${unrated ? `<p class="small muted">${unrated} sem tier. Quem não tem tier conta como 2 (meia bomba).</p>` : ""}
+  ${unrated ? `<p class="small muted">${unrated} sem votos. Quem não tem voto conta como nota 3.</p>` : ""}
   <div class="notice ${ready ? "ok" : "warn"}">Levantadores: <b>${marked}</b> de ${n}. ${why}</div>
   <button class="btn lg yellow" data-act="draw" data-list="${l.id}" ${ready ? "" : "disabled"}>${Array.isArray(l.teams) && l.teams.length ? "Sortear de novo" : "Sortear times"}</button>
   ${(matches[l.id] || []).length ? `<p class="small muted center">Sortear de novo ou apagar os times também apaga o placar desse jogo.</p>` : ""}
@@ -1522,21 +1486,6 @@ const actions = {
     if (fromList) closeSheet();
     render(); if (!fromList) window.scrollTo(0, 0); loadRatings().then(render);
   },
-  toggleAvoid: (d) => {
-    if (avoidIds.includes(d.id)) avoidIds = avoidIds.filter((x) => x !== d.id);
-    else if (avoidIds.length >= 3) return toast("Até 3 pessoas.");
-    else { avoidIds = [...avoidIds, d.id]; favIds = favIds.filter((x) => x !== d.id); }
-    render();
-  },
-  saveAvoids: () => run(sb.rpc("set_avoids", { p_ids: avoidIds }), "Salvo! Ninguém fica sabendo."),
-  toggleFav: (d) => {
-    if (favIds.includes(d.id)) favIds = favIds.filter((x) => x !== d.id);
-    else if (avoidIds.includes(d.id)) return toast("Essa pessoa está na sua lista de não cair junto.");
-    else if (favIds.length >= 5) return toast("Até 5 pessoas.");
-    else favIds = [...favIds, d.id];
-    render();
-  },
-  saveFavs: () => run(sb.rpc("set_favorites", { p_ids: favIds }), "Favoritos salvos!"),
   loadVoteLog: async () => {
     const r = await sb.from("player_ratings").select("rater,ratee,ataque,defesa,saque,created_at").order("created_at");
     if (r.error) return toast(errMsg(r.error));
@@ -1642,12 +1591,6 @@ const actions = {
     render(); scheduleRefresh();
   },
   teams: (d) => { const l = findList(d.list); if (l) { openSheet(teamsSheet(l)); openTeamsList = l.id; } },
-  setTier: async (d) => {
-    const key = d.key, t = Number(d.tier), prev = tiers[key];
-    tiers[key] = t; refreshTierUI();
-    const r = await sb.from("tiers").upsert({ key, tier: t, updated_at: new Date().toISOString() });
-    if (r.error) { if (prev) tiers[key] = prev; else delete tiers[key]; refreshTierUI(); toast(errMsg(r.error)); }
-  },
   toggleSetter: async (d) => {
     const l = findList(d.list), e = findEntry(d.list, d.id); if (!l || !e) return;
     const val = !e.is_setter;
@@ -1660,8 +1603,7 @@ const actions = {
   draw: async (d) => {
     const l = findList(d.list); if (!l) return;
     let teams;
-    const mainList = ordered(l).main, byId = Object.fromEntries(mainList.map((x) => [x.id, x]));
-    try { teams = drawTeams(mainList, teamCount(l), scoreOf, genderOf, (e, ids) => avoidConflicts(e, ids, byId)); } catch (e) { return toast(e.message); }
+    try { teams = drawTeams(ordered(l).main, teamCount(l), scoreOf, genderOf); } catch (e) { return toast(e.message); }
     if ((matches[l.id] || []).length) await sb.from("matches").delete().eq("list_id", l.id);
     if (await run(sb.from("lists").update({ teams, teams_at: new Date().toISOString() }).eq("id", l.id), "Times sorteados!")) {
       l.teams = teams; l.teams_at = new Date().toISOString(); closeSheet(); render();
