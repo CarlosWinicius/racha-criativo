@@ -880,8 +880,7 @@ function rateSheetHtml() {
   return `<span class="eyebrow">Voto secreto</span>
     <h2 class="h2">${p.id === uid() ? "Você: " : ""}${esc(p.name)}</h2>
     ${RATE_ITEMS.map(starsRow).join("")}
-    <button class="btn lg" data-act="sendRate" data-id="${p.id}">Confirmar voto</button>
-    <p class="small muted center">Só os organizadores veem. Cada voto é único e não dá para mudar depois.</p>`;
+    <button class="btn lg" data-act="sendRate" data-id="${p.id}">Confirmar voto</button>`;
 }
 function viewRate() {
   const p = ratePending[0];
@@ -891,7 +890,6 @@ function viewRate() {
       <p class="small muted">${p.is_me ? "Comece por você. Seja sincero!" : "Como essa pessoa joga hoje?"}</p>
       ${RATE_ITEMS.map(starsRow).join("")}
       <button class="btn lg" data-act="sendRate" data-id="${p.id}">Confirmar voto</button>
-      <p class="small muted center">Voto secreto: só os organizadores veem. Cada voto é único e não dá para mudar depois.</p>
     </section>` : `<section class="card"><h2 class="h2">Tudo avaliado ✅</h2><p class="muted">Quando alguém novo entrar no racha, aparece aqui para você avaliar.</p></section>`;
   const people = ratePlayers.filter((c) => c.id !== uid()).map((c) => ({ user_id: c.id, name: c.name }));
   const favCard = `<section class="card">
@@ -902,7 +900,7 @@ function viewRate() {
     </section>`;
   const avoidCard = `<section class="card">
       <h2 class="h2">🚫 Prefere não cair no mesmo time com…</h2>
-      <p class="small muted">Até 3 pessoas. É secreto: ninguém fica sabendo, só os organizadores usam no sorteio para separar os times.</p>
+      <p class="small muted">Até 3 pessoas. É secreto: ninguém fica sabendo.</p>
       <div class="fav-grid">${people.map((c) => `<button type="button" class="fav avoid ${avoidIds.includes(c.user_id) ? "on" : ""}" data-act="toggleAvoid" data-id="${c.user_id}" aria-pressed="${avoidIds.includes(c.user_id)}">${esc(c.name)}</button>`).join("")}</div>
       <button class="btn ghost" data-act="saveAvoids">Salvar (${avoidIds.length}/3)</button>
     </section>`;
