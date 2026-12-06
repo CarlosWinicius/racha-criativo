@@ -897,3 +897,34 @@ grant execute on function public.rating_players() to authenticated;
 grant execute on function public.rate_player(uuid, int, int, int) to authenticated;
 grant execute on function public.set_favorites(uuid[]) to authenticated;
 grant execute on function public.rating_scores() to authenticated;
+
+-- =====================================================================
+-- Blacklist: até 3 pessoas com quem a pessoa prefere não cair no mesmo time.
+-- Secreta: só a própria pessoa e os organizadores veem. O sorteio evita juntar esses pares.
+-- =====================================================================
+create table if not exists public.avoids (
+  player uuid not null references public.profiles on delete cascade,
+  other uuid not null references public.profiles on delete cascade,
+  created_at timestamptz not null default now(),
+  primary key (player, other),
+  check (player <> other)
+);
+alter table public.avoids enable row level security;
+drop policy if exists "blacklist: ver a minha" on public.avoids;
+create policy "blacklist: ver a minha" on public.avoids for select to authenticated using (player = auth.uid() or public.is_admin());
+
+create or replace function public.set_avoids(p_ids uuid[]) returns void
+language plpgsql security definer set search_path = public as $$
+declare ids uuid[];
+begin
+  if not is_approved() then raise exception 'Sem acesso.'; end if;
+  select coalesce(array_agg(distinct x), '{}') into ids from unnest(coalesce(p_ids, '{}')) x where x <> auth.uid();
+  if cardinality(ids) > 3 then raise exception 'Escolha até 3 pessoas.'; end if;
+  if (select count(*) from profiles where id = any(ids) and status = 'approved' and rateable) <> cardinality(ids) then raise exception 'Jogador inválido.'; end if;
+  delete from avoids where player = auth.uid();
+  insert into avoids (player, other) select auth.uid(), x from unnest(ids) x;
+  delete from favorites where player = auth.uid() and fav = any(ids); -- não dá para ser favorito e blacklist ao mesmo tempo
+end $$;
+
+revoke all on function public.set_avoids(uuid[]) from public, anon;
+grant execute on function public.set_avoids(uuid[]) to authenticated;
