@@ -51,7 +51,9 @@ let votes = {}; // { [listId]: { mine, results: [{entry_id, votes}], total, clos
 let polls = [], pollMine = {}, pollRes = {}, pollWins = []; // votações por tipo
 let googleOn = false; // login com Google ligado no Supabase?
 let tiers = {}; // só para admins: { "u:<pessoa>": 1..3, "e:<inscrição>": 1..3 }
-let rateAvg = {}; // { [userId]: { geral, votos } } para todos
+let rateAvg = {}; // { [userId]: { geral, ataque, defesa, saque, votos } } só organizadores
+let guestAvg = {}, guestRated = new Set(); // convidados/avulsos, pela chave do nome
+const gKey = (n) => String(n || "").trim().toLowerCase();
 let ratePending = [], ratePlayers = [], favIds = [], avoidIds = [], avoidPairs = [], rateScores = {}, rateDraft = {}; // avaliação dos jogadores
 let route = parseRoute(), authTab = "login", adminTab = "lists";
 let channel = null;
@@ -303,7 +305,7 @@ function viewHome() {
     <h1 class="title">Próximos jogos</h1>
   </section>
   <a class="rank-link" href="#ranking"><span aria-hidden="true">🏅</span><span><b>Ranking</b><small>Quem tem mais conquistas no racha</small></span><span class="chev" aria-hidden="true">›</span></a>
-  <a class="rank-link" href="#avaliar"><span aria-hidden="true">⭐</span><span><b>Avaliar jogadores${ratePending.length ? ` <span class="badge">${ratePending.length}</span>` : ""}</b><small>${ratePending.length ? "Voto secreto: ataque, defesa e saque" : "Tudo avaliado. Escolha seus favoritos"}</small></span><span class="chev" aria-hidden="true">›</span></a>
+  <a class="rank-link" href="#avaliar"><span aria-hidden="true">⭐</span><span><b>Avaliar jogadores${allPending().length ? ` <span class="badge">${allPending().length}</span>` : ""}</b><small>${allPending().length ? "Voto secreto: ataque, defesa e saque" : "Tudo avaliado. Escolha seus favoritos"}</small></span><span class="chev" aria-hidden="true">›</span></a>
   <a class="rank-link" href="#numeros"><span aria-hidden="true">📊</span><span><b>Racha em números</b><small>Presença, placar, caixa e retrospectiva do mês</small></span><span class="chev" aria-hidden="true">›</span></a>
   ${up.length ? `<div class="games">${cards}</div>` : `
   <div class="empty card">
@@ -328,13 +330,14 @@ function pill(paid) {
   return `<span class="pill ${paid || "no"}">${t}</span>`;
 }
 function avgTag(e) {
-  if (e.kind !== "membro") return "";
-  const a = rateAvg[e.user_id];
+  if (!me.is_admin) return "";
+  const a = avgOfEntry(e);
+  if (a && a.geral == null) return ` <span class="avg none" title="Ainda sem votos">⭐ –</span>`;
   return a ? ` <span class="avg" title="Média de ${a.votos} voto(s)">⭐ ${a.geral.toFixed(1).replace(".", ",")}</span>` : ` <span class="avg none" title="Ainda sem votos">⭐ –</span>`;
 }
 const fmt1 = (v) => Number(v).toFixed(1).replace(".", ",");
-function ratingBlock(userId) {
-  const a = rateAvg[userId];
+function ratingBlock(a) {
+  if (!me || !me.is_admin) return "";
   if (!a) return `<div class="rating-card none"><span class="big">⭐ –</span><span class="small muted">Ainda sem avaliações</span></div>`;
   const bar = (icon, name, v) => `<div class="rbar"><span>${icon} ${name}</span><i><b style="width:${(v / 5) * 100}%"></b></i><em>${fmt1(v)}</em></div>`;
   return `<div class="rating-card">
@@ -342,21 +345,22 @@ function ratingBlock(userId) {
     ${bar("💥", "Ataque", a.ataque)}${bar("🧤", "Defesa", a.defesa)}${bar("🎯", "Saque", a.saque)}
   </div>`;
 }
-function profileHead(userId, name) {
-  const c = cardOf(userId), p = posOf(c.posicao);
-  const tags = [c.jersey ? `<span class="jersey">${esc(c.jersey)}</span>` : "", p ? `<span class="ptag">${esc(p.name)}</span>` : ""].filter(Boolean).join(" ");
-  return `<h2 class="h2">${esc(name)}</h2>${tags ? `<p class="small">${tags}</p>` : ""}${ratingBlock(userId)}`;
+function profileHead(e) {
+  const c = e.kind === "membro" ? cardOf(e.user_id) : {}, p = posOf(c.posicao);
+  const tags = [c.jersey ? `<span class="jersey">${esc(c.jersey)}</span>` : "", p ? `<span class="ptag">${esc(p.name)}</span>` : "", e.kind !== "membro" ? `<span class="small muted">sem conta no app</span>` : ""].filter(Boolean).join(" ");
+  const a = avgOfEntry(e);
+  return `<h2 class="h2">${esc(e.name)}</h2>${tags ? `<p class="small">${tags}</p>` : ""}${ratingBlock(a && a.geral != null ? a : null)}`;
 }
 function rowHtml(l, e, n, inMain) {
   const mineRow = e.user_id === uid();
-  const can = mineRow || me.is_admin || e.kind === "membro"; // membro abre o perfil
-  const toRate = e.kind === "membro" && ratePending.some((p) => p.id === e.user_id);
+  const can = true; // todo mundo abre o perfil
+  const toRate = isPendingEntry(e);
   const inner = `<span class="num">${n}</span>
     <span class="who"><b>${esc(e.name)}${e.kind === "membro" ? posTag(e.user_id) : ""}${e.is_setter ? ` <span class="lev">LEV</span>` : ""}${avgTag(e)}</b>${e.kind === "convidado" ? `<small>convidado de ${esc(e.invited_by)}</small>` : e.kind === "avulso" ? `<small>colocado por ${esc(e.invited_by)}</small>` : e.fixed ? `<small>mensalista</small>` : ""}</span>
     ${inMain ? pill(e.paid) : ""}${can ? `<span class="chev" aria-hidden="true">›</span>` : ""}`;
-  const rateBtn = toRate ? `<button class="ratebtn" type="button" data-act="rateFromList" data-id="${e.user_id}" data-name="${esc(e.name)}" aria-label="Avaliar ${esc(e.name)}">⭐<span>Avaliar</span></button>` : "";
+  const rateBtn = toRate ? `<button class="ratebtn" type="button" data-act="rateFromList" data-id="${e.kind === "membro" ? e.user_id : "g:" + esc(e.name.trim())}" data-name="${esc(e.name)}" aria-label="Avaliar ${esc(e.name)}">⭐<span>Avaliar</span></button>` : "";
   return `<li class="${mineRow ? "mine" : ""}${toRate ? " has-rate" : ""}">${can
-    ? `<button class="rowbtn" type="button" data-act="row" data-list="${l.id}" data-id="${e.id}" aria-label="${e.kind === "membro" ? "Perfil" : "Opções"} de ${esc(e.name)}">${inner}</button>`
+    ? `<button class="rowbtn" type="button" data-act="row" data-list="${l.id}" data-id="${e.id}" aria-label="Perfil de ${esc(e.name)}">${inner}</button>`
     : `<div class="rowbtn">${inner}</div>`}${rateBtn}</li>`;
 }
 
@@ -542,11 +546,11 @@ function rowSheet(l, e) {
   const { main } = ordered(l);
   const inMain = main.some((x) => x.id === e.id);
   const acts = [];
-  if (e.kind === "membro" && ratePending.some((p) => p.id === e.user_id)) {
-    acts.push(`<button class="btn lg" data-act="rateFromList" data-id="${e.user_id}" data-name="${esc(e.name)}">⭐ Avaliar ${mineRow ? "você mesmo" : esc(e.name)}</button>`);
+  if (isPendingEntry(e)) {
+    acts.push(`<button class="btn lg" data-act="rateFromList" data-id="${e.kind === "membro" ? e.user_id : "g:" + esc(e.name.trim())}" data-name="${esc(e.name)}">⭐ Avaliar ${mineRow ? "você mesmo" : esc(e.name)}</button>`);
   }
   if (!manage) {
-    return `${profileHead(e.user_id, e.name)}${acts.length ? `<div class="stack">${acts.join("")}</div>` : ""}`;
+    return `${profileHead(e)}${acts.length ? `<div class="stack">${acts.join("")}</div>` : ""}`;
   }
   if (mineRow && e.kind === "membro" && inMain && (e.paid || "no") === "no") {
     acts.push(`<button class="btn lg yellow" data-act="paid" data-list="${l.id}" data-id="${e.id}">Já paguei</button>`);
@@ -559,7 +563,7 @@ function rowSheet(l, e) {
   }
   const label = mineRow && e.kind === "membro" ? "Sair da lista" : mineRow && e.kind === "convidado" ? "Tirar convidado" : "Remover da lista";
   acts.push(`<button class="btn lg ghost danger-txt" data-act="leave" data-list="${l.id}" data-id="${e.id}" data-confirm="Toque de novo para confirmar">${label}</button>`);
-  return `${e.kind === "membro" ? profileHead(e.user_id, e.name) : `<h2 class="h2">${esc(e.name)}</h2>`}
+  return `${profileHead(e)}
   <p class="small muted">${e.kind === "convidado" ? "Convidado de " + esc(e.invited_by) + " · " : e.kind === "avulso" ? "Colocado por " + esc(e.invited_by) + " · " : ""}entrou às ${new Date(e.created_at).toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit", second: "2-digit" })}</p>
   <div class="stack">${acts.join("")}</div>`;
 }
@@ -576,7 +580,7 @@ function accountSheet() {
   const viaGoogle = ((session.user.app_metadata || {}).providers || []).includes("google");
   return `<h2 class="h2">${esc(me ? me.name : "Sua conta")}</h2>
   <p class="small muted">${viaGoogle ? "Entra com o Google" : "Usuário"}: ${esc(user)}${me && me.is_admin ? " · organizador" : ""}</p>
-  ${me && me.rateable !== false ? `<h3 class="h3">Sua nota</h3>${ratingBlock(uid())}` : ""}
+  ${me && me.is_admin && me.rateable !== false ? `<h3 class="h3">Sua nota</h3>${ratingBlock(rateAvg[uid()] || null)}` : ""}
   ${profileFormHtml()}
   ${medalsHtml()}
   ${isStandalone() ? "" : `<div class="stack">
@@ -880,7 +884,9 @@ function shuffle(arr) {
 }
 // ---------- avaliação dos jogadores ----------
 async function loadRatings() {
-  const [p, f, all, av, avg] = await Promise.all([sb.rpc("rating_pending"), sb.from("favorites").select("fav").eq("player", uid()), sb.rpc("rating_players"), sb.from("avoids").select("player,other"), sb.rpc("rating_averages")]);
+  const [p, f, all, av, avg, gr, ga] = await Promise.all([sb.rpc("rating_pending"), sb.from("favorites").select("fav").eq("player", uid()), sb.rpc("rating_players"), sb.from("avoids").select("player,other"), sb.rpc("rating_averages"), sb.rpc("my_guest_rated"), sb.rpc("guest_averages")]);
+  if (!gr.error) guestRated = new Set((gr.data || []).map((x) => gKey(x.name)));
+  if (!ga.error) guestAvg = Object.fromEntries((ga.data || []).map((x) => [gKey(x.name), { name: x.name, gender: x.gender, geral: x.geral == null ? null : Number(x.geral), ataque: Number(x.ataque), defesa: Number(x.defesa), saque: Number(x.saque), votos: Number(x.votos) }]));
   if (!avg.error) rateAvg = Object.fromEntries((avg.data || []).map((x) => [x.user_id, { geral: Number(x.geral), ataque: Number(x.ataque), defesa: Number(x.defesa), saque: Number(x.saque), votos: Number(x.votos) }]));
   if (!av.error) { const rows = av.data || []; avoidIds = rows.filter((x) => x.player === uid()).map((x) => x.other); avoidPairs = me && me.is_admin ? rows : []; }
   if (!p.error) ratePending = p.data || [];
@@ -891,6 +897,19 @@ async function loadRatings() {
     if (!s.error) rateScores = Object.fromEntries((s.data || []).map((x) => [x.user_id, { ...x, votos: Number(x.votos), rated: Number(x.rated), favs: Number(x.favs) }]));
   }
 }
+// convidados/avulsos das listas recentes que eu ainda não avaliei
+function pendingGuests() {
+  const seen = new Set(), out = [];
+  lists.forEach((l) => (entries[l.id] || []).forEach((e) => {
+    const k = gKey(e.name);
+    if (e.kind === "membro" || !k || seen.has(k) || guestRated.has(k)) return;
+    seen.add(k); out.push({ id: "g:" + e.name.trim(), name: e.name.trim(), guest: true });
+  }));
+  return out;
+}
+const allPending = () => ratePending.concat(pendingGuests());
+const isPendingEntry = (e) => (e.kind === "membro" ? ratePending.some((p) => p.id === e.user_id) : !guestRated.has(gKey(e.name)));
+const avgOfEntry = (e) => (e.kind === "membro" ? rateAvg[e.user_id] : guestAvg[gKey(e.name)]);
 const RATE_ITEMS = [
   { k: "ataque", icon: "💥", name: "Ataque", hint: "cortada, largada, força na rede" },
   { k: "defesa", icon: "🧤", name: "Defesa", hint: "recepção, manchete, bola salva" },
@@ -910,11 +929,11 @@ function rateSheetHtml() {
     <button class="btn lg" data-act="sendRate" data-id="${p.id}">Confirmar voto</button>`;
 }
 function viewRate() {
-  const p = ratePending[0];
+  const pend = allPending(), p = pend[0];
   const rateCard = p ? `<section class="card">
-      <span class="eyebrow">Faltam ${ratePending.length}</span>
+      <span class="eyebrow">Faltam ${pend.length}</span>
       <h2 class="h2">${p.is_me ? "Você: " : ""}${esc(p.name)}</h2>
-      <p class="small muted">${p.is_me ? "Comece por você. Seja sincero!" : "Como essa pessoa joga hoje?"}</p>
+      <p class="small muted">${p.is_me ? "Comece por você. Seja sincero!" : p.guest ? "Ainda não tem conta no app. Como essa pessoa joga?" : "Como essa pessoa joga hoje?"}</p>
       ${RATE_ITEMS.map(starsRow).join("")}
       <button class="btn lg" data-act="sendRate" data-id="${p.id}">Confirmar voto</button>
     </section>` : `<section class="card"><h2 class="h2">Tudo avaliado ✅</h2><p class="muted">Quando alguém novo entrar no racha, aparece aqui para você avaliar.</p></section>`;
@@ -933,6 +952,12 @@ function viewRate() {
     </section>`;
   return `<section class="intro"><span class="eyebrow">Voto secreto</span><h1 class="title">Avaliar jogadores</h1></section>${rateCard}${favCard}${avoidCard}`;
 }
+// convidados das listas recentes + os que já têm cadastro
+function guestRows() {
+  const map = { ...guestAvg };
+  lists.forEach((l) => (entries[l.id] || []).forEach((e) => { const k = gKey(e.name); if (e.kind !== "membro" && k && !map[k]) map[k] = { name: e.name.trim(), gender: null, geral: null, votos: 0 }; }));
+  return Object.values(map).sort((a, b) => a.name.localeCompare(b.name, "pt-BR"));
+}
 function adminNotes() {
   const rows = Object.values(rateScores).sort((a, b) => (Number(b.geral) || -1) - (Number(a.geral) || -1));
   const total = rows.length;
@@ -947,6 +972,15 @@ function adminNotes() {
         <td><span class="gpick">${["M", "F"].map((g) => `<button type="button" class="${r.gender === g ? "on" : ""}" data-act="setGender" data-id="${r.user_id}" data-val="${r.gender === g ? "" : g}">${g}</button>`).join("")}</span></td>
         <td>${f(r.ataque)}</td><td>${f(r.defesa)}</td><td>${f(r.saque)}</td><td><b>${f(r.geral)}</b></td><td>${f(r.propria)}</td><td>${r.votos}</td><td>${r.rated}/${total}</td></tr>`).join("")}
     </table></div>
+  </section>
+  <section class="card">
+    <h2 class="h2">Convidados e avulsos <small>sem conta no app</small></h2>
+    ${guestRows().length ? `<div class="table-wrap"><table class="notes">
+      <tr><th>Nome</th><th>Gênero</th><th>Atq</th><th>Def</th><th>Saq</th><th>Geral</th><th>Votos</th></tr>
+      ${guestRows().map((g) => `<tr><td>${esc(g.name)}</td>
+        <td><span class="gpick">${["M", "F"].map((x) => `<button type="button" class="${g.gender === x ? "on" : ""}" data-act="setGuestGender" data-name="${esc(g.name)}" data-val="${g.gender === x ? "" : x}">${x}</button>`).join("")}</span></td>
+        <td>${f(g.votos ? g.ataque : null)}</td><td>${f(g.votos ? g.defesa : null)}</td><td>${f(g.votos ? g.saque : null)}</td><td><b>${f(g.geral)}</b></td><td>${g.votos || 0}</td></tr>`).join("")}
+    </table></div>` : `<p class="muted">Nenhum convidado nas listas.</p>`}
   </section>
   <section class="card"><h2 class="h2">💚 Mais escolhidos para jogar junto</h2>
     ${favTop.length ? `<ol>${favTop.map((r) => `<li>${esc(r.name)} <small class="muted">${plural(r.favs, "voto", "votos")}</small></li>`).join("")}</ol>` : `<p class="muted">Ninguém escolheu ainda.</p>`}
@@ -971,8 +1005,8 @@ const TIER_NAMES = { 1: "Iniciante", 2: "Meia bomba", 3: "Os melhores" };
 const tierKey = (e) => (e.kind === "membro" ? "u:" + e.user_id : "e:" + e.id);
 const tierOf = (e) => tiers[tierKey(e)] || 2; // sem classificação conta como meia bomba
 // Força no sorteio: média das avaliações (1 a 5); sem votos, usa o tier (1→2, 2→3, 3→4).
-const scoreOf = (e) => { const r = e.kind === "membro" && rateScores[e.user_id]; return r && r.geral != null ? Number(r.geral) : tierOf(e) + 1; };
-const genderOf = (e) => { if (e.kind !== "membro") return ""; const r = rateScores[e.user_id]; if (r && r.gender) return r.gender; const m = members.find((x) => x.id === e.user_id); return (m && m.gender) || ""; };
+const scoreOf = (e) => { const r = e.kind === "membro" ? rateScores[e.user_id] : guestAvg[gKey(e.name)]; return r && r.geral != null ? Number(r.geral) : tierOf(e) + 1; };
+const genderOf = (e) => { if (e.kind !== "membro") { const g = guestAvg[gKey(e.name)]; return (g && g.gender) || ""; } const r = rateScores[e.user_id]; if (r && r.gender) return r.gender; const m = members.find((x) => x.id === e.user_id); return (m && m.gender) || ""; };
 function tierPicker(key) {
   const cur = tiers[key];
   return `<span class="tierpick" role="group" aria-label="Tier">${[1, 2, 3].map((t) =>
@@ -1475,10 +1509,15 @@ const actions = {
   sendRate: async (d) => {
     const v = rateDraft;
     if (!v.ataque || !v.defesa || !v.saque) return toast("Dê estrelas nos três itens.");
-    const r = await sb.rpc("rate_player", { p_player: d.id, p_ataque: v.ataque, p_defesa: v.defesa, p_saque: v.saque });
+    const guest = d.id.startsWith("g:");
+    const r = guest
+      ? await sb.rpc("rate_guest", { p_name: d.id.slice(2), p_ataque: v.ataque, p_defesa: v.defesa, p_saque: v.saque })
+      : await sb.rpc("rate_player", { p_player: d.id, p_ataque: v.ataque, p_defesa: v.defesa, p_saque: v.saque });
     if (r.error) return toast(errMsg(r.error));
-    rateDraft = {}; ratePending = ratePending.filter((p) => p.id !== d.id);
-    toast(ratePending.length ? `Voto salvo! Faltam ${ratePending.length}.` : "Pronto! Você avaliou todo mundo.");
+    rateDraft = {};
+    if (guest) guestRated.add(gKey(d.id.slice(2))); else ratePending = ratePending.filter((p) => p.id !== d.id);
+    const left = allPending().length;
+    toast(left ? `Voto salvo! Faltam ${left}.` : "Pronto! Você avaliou todo mundo.");
     const fromList = rateSheetFor && !$("#sheet").hidden;
     if (fromList) closeSheet();
     render(); if (!fromList) window.scrollTo(0, 0); loadRatings().then(render);
@@ -1505,6 +1544,7 @@ const actions = {
     const rows = (r.data || []).sort((a, b) => nm(a.rater).localeCompare(nm(b.rater), "pt-BR") || nm(a.ratee).localeCompare(nm(b.ratee), "pt-BR"));
     $("#voteLog").innerHTML = rows.length ? `<div class="table-wrap"><table class="notes"><tr><th>Quem votou</th><th>Em quem</th><th>Atq</th><th>Def</th><th>Saq</th></tr>${rows.map((v) => `<tr><td>${esc(nm(v.rater))}</td><td>${esc(nm(v.ratee))}</td><td>${v.ataque}</td><td>${v.defesa}</td><td>${v.saque}</td></tr>`).join("")}</table></div>` : `<p class="muted">Nenhum voto ainda.</p>`;
   },
+  setGuestGender: (d) => run(sb.rpc("admin_set_guest_gender", { p_name: d.name, p_gender: d.val || null }), "Gênero salvo."),
   setGender: (d) => run(sb.from("profiles").update({ gender: d.val || null }).eq("id", d.id), "Gênero salvo."),
   logout: async () => { closeSheet(); await sb.auth.signOut(); location.hash = ""; },
   join: (d) => run(sb.rpc("join_list", { p_list: d.list }), "Você entrou!"),

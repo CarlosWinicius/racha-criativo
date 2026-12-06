@@ -929,7 +929,7 @@ end $$;
 revoke all on function public.set_avoids(uuid[]) from public, anon;
 grant execute on function public.set_avoids(uuid[]) to authenticated;
 
--- médias de cada jogador (sem expor votos individuais), mostradas na lista e no perfil
+-- médias de cada jogador (só organizadores), mostradas na lista e no perfil
 drop function if exists public.rating_averages();
 create function public.rating_averages()
 returns table (user_id uuid, geral numeric, ataque numeric, defesa numeric, saque numeric, votos bigint)
@@ -937,8 +937,103 @@ language sql stable security definer set search_path = public as $$
   select r.ratee, round(avg((r.ataque + r.defesa + r.saque) / 3.0), 1),
     round(avg(r.ataque), 1), round(avg(r.defesa), 1), round(avg(r.saque), 1), count(*)
   from player_ratings r join profiles p on p.id = r.ratee
-  where p.status = 'approved' and p.rateable and public.is_approved()
+  where p.status = 'approved' and p.rateable and public.is_admin()
   group by r.ratee
 $$;
 revoke all on function public.rating_averages() from public, anon;
 grant execute on function public.rating_averages() to authenticated;
+
+-- =====================================================================
+-- Avaliação de quem não tem conta (avulsos e convidados), identificados pelo nome.
+-- A nota vale para as próximas listas em que o mesmo nome aparecer.
+-- =====================================================================
+create table if not exists public.guests (
+  id uuid primary key default gen_random_uuid(),
+  name text not null check (char_length(name) between 1 and 40),
+  gender text check (gender is null or gender in ('M', 'F')),
+  created_at timestamptz not null default now()
+);
+create unique index if not exists guests_name on public.guests (lower(name));
+alter table public.guests enable row level security;
+drop policy if exists "convidados: ver" on public.guests;
+create policy "convidados: ver" on public.guests for select to authenticated using (public.is_approved());
+
+create table if not exists public.guest_ratings (
+  rater uuid not null references public.profiles on delete cascade,
+  guest uuid not null references public.guests on delete cascade,
+  ataque smallint not null check (ataque between 1 and 5),
+  defesa smallint not null check (defesa between 1 and 5),
+  saque smallint not null check (saque between 1 and 5),
+  created_at timestamptz not null default now(),
+  primary key (rater, guest)
+);
+alter table public.guest_ratings enable row level security;
+drop policy if exists "avaliação convidado: só admin vê" on public.guest_ratings;
+create policy "avaliação convidado: só admin vê" on public.guest_ratings for select to authenticated using (public.is_admin());
+
+create or replace function public._guest_id(p_name text) returns uuid
+language plpgsql security definer set search_path = public as $$
+declare n text := left(trim(regexp_replace(coalesce(p_name, ''), '\s+', ' ', 'g')), 40); gid uuid;
+begin
+  if n = '' then raise exception 'Nome vazio.'; end if;
+  select id into gid from guests where lower(name) = lower(n);
+  if gid is null then
+    insert into guests (name) values (n) on conflict ((lower(name))) do nothing;
+    select id into gid from guests where lower(name) = lower(n);
+  end if;
+  return gid;
+end $$;
+revoke all on function public._guest_id(text) from public, anon, authenticated;
+
+create or replace function public.rate_guest(p_name text, p_ataque int, p_defesa int, p_saque int) returns void
+language plpgsql security definer set search_path = public as $$
+declare gid uuid;
+begin
+  if not is_approved() then raise exception 'Sem acesso.'; end if;
+  if p_ataque not between 1 and 5 or p_defesa not between 1 and 5 or p_saque not between 1 and 5 then
+    raise exception 'Dê de 1 a 5 estrelas em cada item.';
+  end if;
+  if not exists (select 1 from entries where lower(name) = lower(trim(p_name)) and kind <> 'membro') then
+    raise exception 'Convidado não encontrado na lista.';
+  end if;
+  gid := _guest_id(p_name);
+  insert into guest_ratings (rater, guest, ataque, defesa, saque) values (auth.uid(), gid, p_ataque, p_defesa, p_saque)
+  on conflict (rater, guest) do nothing;
+  if not found then raise exception 'Você já avaliou essa pessoa. O voto é único.'; end if;
+end $$;
+
+-- nomes de convidados que eu já avaliei
+create or replace function public.my_guest_rated() returns table (name text)
+language sql stable security definer set search_path = public as $$
+  select g.name from guest_ratings r join guests g on g.id = r.guest where r.rater = auth.uid() and public.is_approved()
+$$;
+
+-- médias dos convidados (só organizadores)
+create or replace function public.guest_averages()
+returns table (name text, gender text, geral numeric, ataque numeric, defesa numeric, saque numeric, votos bigint)
+language sql stable security definer set search_path = public as $$
+  select g.name, g.gender, round(avg((r.ataque + r.defesa + r.saque) / 3.0), 1),
+    round(avg(r.ataque), 1), round(avg(r.defesa), 1), round(avg(r.saque), 1), count(r.rater)
+  from guests g left join guest_ratings r on r.guest = g.id
+  where public.is_admin()
+  group by g.id
+$$;
+
+create or replace function public.admin_set_guest_gender(p_name text, p_gender text) returns void
+language plpgsql security definer set search_path = public as $$
+declare gid uuid;
+begin
+  if not is_admin() then raise exception 'Só organizadores.'; end if;
+  if p_gender is not null and p_gender not in ('M', 'F') then raise exception 'Gênero inválido.'; end if;
+  gid := _guest_id(p_name);
+  update guests set gender = p_gender where id = gid;
+end $$;
+
+revoke all on function public.rate_guest(text, int, int, int) from public, anon;
+revoke all on function public.my_guest_rated() from public, anon;
+revoke all on function public.guest_averages() from public, anon;
+revoke all on function public.admin_set_guest_gender(text, text) from public, anon;
+grant execute on function public.rate_guest(text, int, int, int) to authenticated;
+grant execute on function public.my_guest_rated() to authenticated;
+grant execute on function public.guest_averages() to authenticated;
+grant execute on function public.admin_set_guest_gender(text, text) to authenticated;
