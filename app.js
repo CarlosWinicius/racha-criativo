@@ -922,16 +922,22 @@ function rateSheetHtml() {
   return `<span class="eyebrow">Voto secreto</span>
     <h2 class="h2">${p.id === uid() ? "Você: " : ""}${esc(p.name)}</h2>
     ${RATE_ITEMS.map(starsRow).join("")}
-    <button class="btn lg" data-act="sendRate" data-id="${p.id}">Confirmar voto</button>`;
+    <button class="btn lg" data-act="sendRate" data-id="${p.id}" ${RATE_ITEMS.filter((it) => rateDraft[it.k]).length < 3 ? "disabled" : ""}>${RATE_ITEMS.filter((it) => rateDraft[it.k]).length < 3 ? `Dê as 3 notas (${RATE_ITEMS.filter((it) => rateDraft[it.k]).length}/3)` : "Confirmar voto"}</button>`;
 }
+let rateSkip = []; // ids pulados nesta sessão (vão para o fim da fila)
 function viewRate() {
-  const pend = allPending(), p = pend[0];
+  const all = allPending();
+  const pend = all.filter((x) => !rateSkip.includes(x.id)).concat(all.filter((x) => rateSkip.includes(x.id)));
+  const p = pend[0];
+  const totalP = ratePlayers.length + guestRows().length, done = Math.max(0, totalP - all.length);
+  const filled = RATE_ITEMS.filter((it) => rateDraft[it.k]).length;
   const rateCard = p ? `<section class="card">
-      <span class="eyebrow">Faltam ${pend.length}</span>
+      <div class="rate-progress"><span>Faltam <b>${pend.length}</b></span><i><b style="width:${totalP ? Math.round((done / totalP) * 100) : 0}%"></b></i></div>
       <h2 class="h2">${p.is_me ? "Você: " : ""}${esc(p.name)}</h2>
       <p class="small muted">${p.is_me ? "Comece por você. Seja sincero!" : p.guest ? "Ainda não tem conta no app. Como essa pessoa joga?" : "Como essa pessoa joga hoje?"}</p>
       ${RATE_ITEMS.map(starsRow).join("")}
-      <button class="btn lg" data-act="sendRate" data-id="${p.id}">Confirmar voto</button>
+      <button class="btn lg" data-act="sendRate" data-id="${p.id}" ${filled < 3 ? "disabled" : ""}>${filled < 3 ? `Dê as 3 notas (${filled}/3)` : "Confirmar voto"}</button>
+      ${pend.length > 1 && !p.is_me ? `<button class="btn ghost" data-act="skipRate" data-id="${p.id}">Não conheço / pular por agora</button>` : ""}
     </section>` : `<section class="card"><h2 class="h2">Tudo avaliado ✅</h2><p class="muted">Quando alguém novo entrar no racha, aparece aqui para você avaliar.</p></section>`;
   return `<section class="intro"><span class="eyebrow">Voto secreto</span><h1 class="title">Avaliar jogadores</h1></section>${rateCard}`;
 }
@@ -1060,24 +1066,27 @@ function teamsSection(l) {
       return `<li>${swapping ? `<button type="button" class="swap-pick ${sel ? "on" : ""}" data-act="swapPick" data-list="${l.id}" data-t="${i}" data-j="${j}">${label}</button>` : label}</li>`;
     }).join("");
     const ts = me.is_admin ? teamStats([t.setter, ...t.players], byId) : null;
-    return `<div class="team ${st.cls}"><h3>${st.name}${ts ? `<small>média ${fmt1(ts.geral)}</small>` : ""}</h3><ol>${people}</ol>${ts ? `<div class="tstats"><span>💥 ${fmt1(ts.ataque)}</span><span>🧤 ${fmt1(ts.defesa)}</span><span>🎯 ${fmt1(ts.saque)}</span></div>` : ""}</div>`;
+    return `<div class="team ${st.cls}"><h3>${st.name}${ts ? `<small>média ${fmt1(ts.geral)}</small>` : ""}</h3><ol>${people}</ol>${ts ? `<div class="tstats"><span><small>Atq</small>${fmt1(ts.ataque)}</span><span><small>Def</small>${fmt1(ts.defesa)}</span><span><small>Saq</small>${fmt1(ts.saque)}</span></div>` : ""}</div>`;
   }).join("");
   const compare = me.is_admin ? (() => {
     const st = l.teams.map((t) => teamStats([t.setter, ...t.players], byId));
-    const rowsC = [["Geral", "geral"], ["💥 Ataque", "ataque"], ["🧤 Defesa", "defesa"], ["🎯 Saque", "saque"]].map(([nm, k]) => {
-      const vals = st.map((x) => x[k]), hi = Math.max(...vals), lo = Math.min(...vals);
-      return `<tr><td>${nm}</td>${vals.map((v) => `<td class="${hi - lo >= 0.05 && v === hi ? "hi" : hi - lo >= 0.05 && v === lo ? "lo" : ""}">${fmt1(v)}</td>`).join("")}<td class="muted">${fmt1(hi - lo)}</td></tr>`;
+    const rowsC = [["Geral", "geral"], ["Ataque", "ataque"], ["Defesa", "defesa"], ["Saque", "saque"]].map(([nm, k]) => {
+      const vals = st.map((x) => Math.round(x[k] * 10) / 10), hi = Math.max(...vals), lo = Math.min(...vals), diff = hi - lo > 0.05;
+      return `<tr><td>${nm}</td>${vals.map((v) => `<td class="${diff && v === hi ? "hi" : diff && v === lo ? "lo" : ""}">${fmt1(v)}</td>`).join("")}<td class="muted">${fmt1(hi - lo)}</td></tr>`;
     }).join("");
     const sem = st.reduce((s, x) => s + x.sem, 0);
-    return `<div class="table-wrap"><table class="notes compare"><tr><th>Média</th>${l.teams.map((_, i) => `<th>${TEAM_STYLES[i % TEAM_STYLES.length].name.replace("Time ", "")}</th>`).join("")}<th>Dif.</th></tr>${rowsC}</table></div>
+    const gs = st.map((x) => Math.round(x.geral * 10) / 10), dif = Math.max(...gs) - Math.min(...gs);
+    const nivel = dif <= 0.15 ? ["ok", "Times bem equilibrados"] : dif <= 0.35 ? ["warn", "Equilíbrio razoável"] : ["bad", "Times desequilibrados"];
+    return `<div class="balance ${nivel[0]}"><b>${nivel[1]}</b><span>diferença de ${fmt1(dif)} na média geral</span></div>
+      <div class="table-wrap"><table class="notes compare"><tr><th></th>${l.teams.map((_, i) => `<th>${TEAM_STYLES[i % TEAM_STYLES.length].name.replace("Time ", "")}</th>`).join("")}<th>Dif.</th></tr>${rowsC}</table></div>
       ${sem ? `<p class="small muted">${sem} sem votos (contam como 3).</p>` : ""}`;
   })() : "";
   return `<section class="card">
     <h2 class="h2">Times do dia <small>${when ? "sorteado " + when : ""}</small></h2>
     ${stale ? `<div class="notice warn">A lista mudou depois do sorteio.${me.is_admin ? " Sorteie de novo." : " Os times podem mudar."}</div>` : ""}
     ${me.is_admin && swapMode === l.id ? `<div class="notice">Toque em um jogador e depois em outro de outro time para trocar. Levantador troca com levantador.</div>` : ""}
-    <div class="teams">${cards}</div>
     ${compare}
+    <div class="teams">${cards}</div>
     <div class="tools">
       <button class="btn ghost" data-act="copyTeams" data-list="${l.id}">Copiar times</button>
       ${me.is_admin ? `<button class="btn ${swapMode === l.id ? "yellow" : "ghost"}" data-act="swapMode" data-list="${l.id}">${swapMode === l.id ? "Concluir trocas" : "Trocar jogadores"}</button>
@@ -1499,6 +1508,7 @@ const actions = {
   },
   adminTab: (d) => { adminTab = d.tab; render(); },
   rateStar: (d) => { rateDraft[d.k] = Number(d.v); if (rateSheetFor && !$("#sheet").hidden) $("#sheetBody").innerHTML = rateSheetHtml(); else render(); },
+  skipRate: (d) => { rateSkip = rateSkip.filter((x) => x !== d.id).concat(d.id); rateDraft = {}; render(); window.scrollTo(0, 0); },
   rateFromList: (d) => { rateDraft = {}; rateSheetFor = { id: d.id, name: d.name }; openSheet(rateSheetHtml()); },
   sendRate: async (d) => {
     const v = rateDraft;

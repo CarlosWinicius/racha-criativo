@@ -329,13 +329,24 @@ b.pos { color: var(--ok); } b.neg { color: var(--bad); }
 /* times do dia */
 .admin-cta { display: flex; gap: 10px; align-items: center; justify-content: space-between; flex-wrap: wrap; }
 .lev { display: inline-block; font: 700 10px/1 var(--body); letter-spacing: .06em; padding: 3px 6px; border-radius: 6px; background: var(--line); color: #1a1400; vertical-align: 2px; }
-.teams { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 10px; }
+.teams { display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); gap: 10px; }
 .team { border: 1px solid var(--border); border-radius: 14px; overflow: hidden; background: var(--card); }
 .team h3 { margin: 0; padding: 8px 12px; font: 800 18px/1.1 var(--display); text-transform: uppercase; letter-spacing: .04em; }
 .team ol { margin: 0; padding: 8px 12px 10px 32px; display: grid; gap: 4px; }
-.team li { overflow-wrap: anywhere; }
+.team li { overflow-wrap: break-word; }
 .team .pnote { color: var(--muted); font-size: 11px; font-weight: 600; }
-.tstats { display: flex; justify-content: space-between; gap: 4px; padding: 6px 12px 10px; border-top: 1px solid var(--border); font-size: 13px; font-weight: 700; font-variant-numeric: tabular-nums; }
+.tstats { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 4px 10px; padding: 6px 12px 10px; border-top: 1px solid var(--border); font-size: 13px; font-weight: 700; font-variant-numeric: tabular-nums; }
+.tstats span { display: inline-flex; align-items: baseline; gap: 4px; }
+.tstats small { color: var(--muted); font-weight: 600; font-size: 11px; text-transform: uppercase; letter-spacing: .04em; }
+.balance { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 10px; padding: 10px 12px; border-radius: 12px; margin: 4px 0 2px; }
+.balance b { font-size: 15px; } .balance span { font-size: 13px; opacity: .85; }
+.balance.ok { background: var(--ok-bg); color: var(--ok); }
+.balance.warn { background: var(--warn-bg); color: var(--warn); }
+.balance.bad { background: var(--bad-bg); color: var(--bad); }
+table.compare { margin-bottom: 12px; } table.compare th { text-align: right; }
+.rate-progress { display: grid; grid-template-columns: auto 1fr; align-items: center; gap: 10px; font-size: 14px; color: var(--muted); margin-bottom: 6px; }
+.rate-progress i { height: 6px; border-radius: 99px; background: var(--border); overflow: hidden; }
+.rate-progress i b { display: block; height: 100%; background: var(--ok); border-radius: 99px; }
 table.compare td.hi { color: var(--ok); font-weight: 800; }
 table.compare td.lo { color: var(--bad); font-weight: 800; }
 .swap-pick { width: 100%; text-align: left; background: none; border: 1px dashed var(--border); border-radius: 8px; padding: 4px 6px; color: inherit; font: inherit; cursor: pointer; }
@@ -370,7 +381,8 @@ table.notes th { color: var(--muted); font-weight: 600; font-size: 12px; }
 .gpick button { width: 30px; height: 28px; border: 0; background: var(--card); color: var(--muted); font-weight: 700; cursor: pointer; }
 .gpick button.on { background: var(--ok-bg); color: var(--ok); }
 .prow .pick { min-height: 36px; padding: 0 12px; font-size: 13px; }
-.team h3 small { float: right; font: 600 12px/1.6 var(--body); text-transform: none; letter-spacing: 0; opacity: .85; }
+.team h3 { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
+.team h3 small { font: 600 12px/1.6 var(--body); text-transform: none; letter-spacing: 0; opacity: .85; white-space: nowrap; }
 .setters { display: flex; flex-wrap: wrap; gap: 8px; }
 .pick { min-height: 40px; padding: 0 14px; border-radius: 99px; border: 1.5px solid var(--border); background: var(--card); font-weight: 600; cursor: pointer; }
 .pick.on { background: var(--line); border-color: var(--line); color: #1a1400; }
@@ -523,6 +535,6 @@ li.has-rate .rowbtn { flex: 1; min-width: 0; padding-right: 8px; }
 
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.min.js"></script>
 <script src="config.js?v=1794799932502"></script>
-<script src="app.js?v=1796526086798"></script>
+<script src="app.js?v=1796526453876"></script>
 </body>
 </html>
