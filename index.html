@@ -346,6 +346,23 @@ b.pos { color: var(--ok); } b.neg { color: var(--bad); }
 .tierpick button.on.t2 { background: var(--warn-bg); color: var(--warn); }
 .tierpick button.on.t3 { background: var(--ok-bg); color: var(--ok); }
 .who .tierpick { margin-top: 6px; justify-self: start; }
+.seg.four { grid-template-columns: repeat(4, 1fr); }
+.rate-item { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px 12px; padding: 12px 0; border-bottom: 1px solid var(--border); }
+.rate-item b { display: block; font-size: 17px; } .rate-item small { color: var(--muted); font-size: 13px; }
+.stars { display: inline-flex; gap: 2px; }
+.stars button { width: 42px; height: 42px; border: 0; background: none; font-size: 30px; line-height: 1; color: var(--border); cursor: pointer; padding: 0; }
+.stars button.on { color: #f2b705; }
+.fav-grid { display: flex; flex-wrap: wrap; gap: 8px; margin: 12px 0; }
+.fav { border: 1.5px solid var(--border); background: var(--card); color: var(--fg); border-radius: 99px; padding: 9px 14px; font: 600 14px/1 var(--body); cursor: pointer; }
+.fav.on { background: var(--ok-bg); border-color: var(--ok); color: var(--ok); }
+.table-wrap { overflow-x: auto; margin-top: 10px; }
+table.notes { width: 100%; border-collapse: collapse; font-size: 14px; white-space: nowrap; }
+table.notes th, table.notes td { padding: 7px 6px; border-bottom: 1px solid var(--border); text-align: right; }
+table.notes th:first-child, table.notes td:first-child { text-align: left; }
+table.notes th { color: var(--muted); font-weight: 600; font-size: 12px; }
+.gpick { display: inline-flex; border: 1.5px solid var(--border); border-radius: 8px; overflow: hidden; }
+.gpick button { width: 30px; height: 28px; border: 0; background: var(--card); color: var(--muted); font-weight: 700; cursor: pointer; }
+.gpick button.on { background: var(--ok-bg); color: var(--ok); }
 .prow .pick { min-height: 36px; padding: 0 12px; font-size: 13px; }
 .team h3 small { float: right; font: 600 12px/1.6 var(--body); text-transform: none; letter-spacing: 0; opacity: .85; }
 .setters { display: flex; flex-wrap: wrap; gap: 8px; }

@@ -51,6 +51,7 @@ let votes = {}; // { [listId]: { mine, results: [{entry_id, votes}], total, clos
 let polls = [], pollMine = {}, pollRes = {}, pollWins = []; // votações por tipo
 let googleOn = false; // login com Google ligado no Supabase?
 let tiers = {}; // só para admins: { "u:<pessoa>": 1..3, "e:<inscrição>": 1..3 }
+let ratePending = [], ratePlayers = [], favIds = [], rateScores = {}, rateDraft = {}; // avaliação dos jogadores
 let route = parseRoute(), authTab = "login", adminTab = "lists";
 let channel = null;
 
@@ -61,6 +62,7 @@ function parseRoute() {
   if (h === "ranking") return { name: "ranking" };
   if (h.startsWith("p-")) return { name: "poll", id: h.slice(2) };
   if (h === "numeros") return { name: "numeros" };
+  if (h === "avaliar") return { name: "avaliar" };
   return { name: "home" };
 }
 const uid = () => session && session.user.id;
@@ -111,7 +113,7 @@ async function refresh() {
         };
       }));
       votes = vnext;
-      await Promise.all([loadPolls(), loadCards()]);
+      await Promise.all([loadPolls(), loadCards(), loadRatings()]);
       checkAchievements();
     }
     if (me && me.is_admin) {
@@ -191,6 +193,7 @@ function render() {
   else if (route.name === "ranking") html = viewRanking();
   else if (route.name === "poll") html = viewPoll(route.id);
   else if (route.name === "numeros") html = viewNumbers();
+  else if (route.name === "avaliar") html = viewRate();
   else html = viewHome();
   $("#app").innerHTML = html;
 
@@ -299,6 +302,7 @@ function viewHome() {
     <h1 class="title">Próximos jogos</h1>
   </section>
   <a class="rank-link" href="#ranking"><span aria-hidden="true">🏅</span><span><b>Ranking</b><small>Quem tem mais conquistas no racha</small></span><span class="chev" aria-hidden="true">›</span></a>
+  <a class="rank-link" href="#avaliar"><span aria-hidden="true">⭐</span><span><b>Avaliar jogadores${ratePending.length ? ` <span class="badge">${ratePending.length}</span>` : ""}</b><small>${ratePending.length ? "Voto secreto: ataque, defesa e saque" : "Tudo avaliado. Escolha seus favoritos"}</small></span><span class="chev" aria-hidden="true">›</span></a>
   <a class="rank-link" href="#numeros"><span aria-hidden="true">📊</span><span><b>Racha em números</b><small>Presença, placar, caixa e retrospectiva do mês</small></span><span class="chev" aria-hidden="true">›</span></a>
   ${up.length ? `<div class="games">${cards}</div>` : `
   <div class="empty card">
@@ -418,10 +422,11 @@ function renderBar() {
 // ---------- admin ----------
 function viewAdmin() {
   const pending = members.filter((m) => m.status === "pending");
-  const tabs = `<div class="seg three" role="tablist">
+  const tabs = `<div class="seg four" role="tablist">
     <button class="${adminTab === "lists" ? "on" : ""}" data-act="adminTab" data-tab="lists">Listas</button>
     <button class="${adminTab === "requests" ? "on" : ""}" data-act="adminTab" data-tab="requests">Pedidos${pending.length ? ` <span class="badge">${pending.length}</span>` : ""}</button>
     <button class="${adminTab === "people" ? "on" : ""}" data-act="adminTab" data-tab="people">Pessoas</button>
+    <button class="${adminTab === "notas" ? "on" : ""}" data-act="adminTab" data-tab="notas">Notas</button>
   </div>`;
   let body = "";
   if (adminTab === "lists") {
@@ -448,6 +453,8 @@ function viewAdmin() {
         <span class="mini-acts"><button class="btn sm" data-act="setStatus" data-id="${m.id}" data-status="approved">Aprovar</button>
         <button class="btn sm ghost" data-act="setStatus" data-id="${m.id}" data-status="rejected" data-confirm="Recusar?">Recusar</button></span>
       </div></li>`).join("")}</ol>` : `<div class="empty card"><h2 class="h2">Nenhum pedido novo</h2><p class="muted">Quando alguém criar conta, aparece aqui para você aprovar.</p></div>`;
+  } else if (adminTab === "notas") {
+    body = adminNotes();
   } else {
     const people = members.filter((m) => m.status !== "pending").sort((a, b) => a.name.localeCompare(b.name, "pt-BR"));
     body = `<ol class="rows card flush">${people.map((m) => `<li><div class="rowbtn plain">
@@ -840,6 +847,70 @@ function shuffle(arr) {
   }
   return a;
 }
+// ---------- avaliação dos jogadores ----------
+async function loadRatings() {
+  const [p, f, all] = await Promise.all([sb.rpc("rating_pending"), sb.from("favorites").select("fav").eq("player", uid()), sb.rpc("rating_players")]);
+  if (!p.error) ratePending = p.data || [];
+  if (!all.error) ratePlayers = all.data || [];
+  if (!f.error) favIds = (f.data || []).map((x) => x.fav);
+  if (me && me.is_admin) {
+    const s = await sb.rpc("rating_scores");
+    if (!s.error) rateScores = Object.fromEntries((s.data || []).map((x) => [x.user_id, { ...x, votos: Number(x.votos), rated: Number(x.rated), favs: Number(x.favs) }]));
+  }
+}
+const RATE_ITEMS = [
+  { k: "ataque", icon: "💥", name: "Ataque", hint: "cortada, largada, força na rede" },
+  { k: "defesa", icon: "🧤", name: "Defesa", hint: "recepção, manchete, bola salva" },
+  { k: "saque", icon: "🎯", name: "Saque", hint: "acerta, força e colocação" },
+];
+function starsRow(it) {
+  const cur = rateDraft[it.k] || 0;
+  return `<div class="rate-item"><div><b>${it.icon} ${it.name}</b><small>${it.hint}</small></div>
+    <div class="stars" role="group" aria-label="${it.name}">${[1, 2, 3, 4, 5].map((v) => `<button type="button" class="${v <= cur ? "on" : ""}" data-act="rateStar" data-k="${it.k}" data-v="${v}" aria-label="${v} de 5" aria-pressed="${v === cur}">★</button>`).join("")}</div></div>`;
+}
+function viewRate() {
+  const p = ratePending[0];
+  const rateCard = p ? `<section class="card">
+      <span class="eyebrow">Faltam ${ratePending.length}</span>
+      <h2 class="h2">${p.is_me ? "Você: " : ""}${esc(p.name)}</h2>
+      <p class="small muted">${p.is_me ? "Comece por você. Seja sincero!" : "Como essa pessoa joga hoje?"}</p>
+      ${RATE_ITEMS.map(starsRow).join("")}
+      <button class="btn lg" data-act="sendRate" data-id="${p.id}">Confirmar voto</button>
+      <p class="small muted center">Voto secreto: só os organizadores veem. Cada voto é único e não dá para mudar depois.</p>
+    </section>` : `<section class="card"><h2 class="h2">Tudo avaliado ✅</h2><p class="muted">Quando alguém novo entrar no racha, aparece aqui para você avaliar.</p></section>`;
+  const people = ratePlayers.filter((c) => c.id !== uid()).map((c) => ({ user_id: c.id, name: c.name }));
+  const favCard = `<section class="card">
+      <h2 class="h2">💚 Com quem você mais curte jogar?</h2>
+      <p class="small muted">Até 5 pessoas. Também é secreto e dá para mudar quando quiser.</p>
+      <div class="fav-grid">${people.map((c) => `<button type="button" class="fav ${favIds.includes(c.user_id) ? "on" : ""}" data-act="toggleFav" data-id="${c.user_id}" aria-pressed="${favIds.includes(c.user_id)}">${esc(c.name)}</button>`).join("")}</div>
+      <button class="btn ghost" data-act="saveFavs">Salvar favoritos (${favIds.length}/5)</button>
+    </section>`;
+  return `<section class="intro"><span class="eyebrow">Voto secreto</span><h1 class="title">Avaliar jogadores</h1></section>${rateCard}${favCard}`;
+}
+function adminNotes() {
+  const rows = Object.values(rateScores).sort((a, b) => (Number(b.geral) || -1) - (Number(a.geral) || -1));
+  const total = rows.length;
+  const f = (v) => (v == null ? "—" : Number(v).toFixed(1));
+  const favTop = rows.filter((r) => r.favs > 0).sort((a, b) => b.favs - a.favs);
+  return `<section class="card">
+    <h2 class="h2">Notas <small>média de todos os votos</small></h2>
+    <p class="small muted">Geral = média de ataque, defesa e saque. "Própria" = nota que a pessoa deu a si mesma. Toque em M/F para definir o gênero (usado para dividir os times).</p>
+    <div class="table-wrap"><table class="notes">
+      <tr><th>Jogador</th><th>Gênero</th><th>Atq</th><th>Def</th><th>Saq</th><th>Geral</th><th>Própria</th><th>Votos</th><th>Votou</th></tr>
+      ${rows.map((r) => `<tr><td>${esc(r.name)}</td>
+        <td><span class="gpick">${["M", "F"].map((g) => `<button type="button" class="${r.gender === g ? "on" : ""}" data-act="setGender" data-id="${r.user_id}" data-val="${r.gender === g ? "" : g}">${g}</button>`).join("")}</span></td>
+        <td>${f(r.ataque)}</td><td>${f(r.defesa)}</td><td>${f(r.saque)}</td><td><b>${f(r.geral)}</b></td><td>${f(r.propria)}</td><td>${r.votos}</td><td>${r.rated}/${total}</td></tr>`).join("")}
+    </table></div>
+  </section>
+  <section class="card"><h2 class="h2">💚 Mais escolhidos para jogar junto</h2>
+    ${favTop.length ? `<ol>${favTop.map((r) => `<li>${esc(r.name)} <small class="muted">${plural(r.favs, "voto", "votos")}</small></li>`).join("")}</ol>` : `<p class="muted">Ninguém escolheu ainda.</p>`}
+  </section>
+  <section class="card"><h2 class="h2">🗳️ Votos individuais</h2>
+    <p class="small muted">Quem votou em quem, com as notas. Só organizadores veem.</p>
+    <button class="btn ghost" data-act="loadVoteLog">Mostrar votos</button><div id="voteLog"></div>
+  </section>`;
+}
+
 // ---------- tiers (só admin) ----------
 let openTeamsList = null; // lista cuja folha de sorteio está aberta
 function refreshTierUI() {
@@ -849,6 +920,9 @@ function refreshTierUI() {
 const TIER_NAMES = { 1: "Iniciante", 2: "Meia bomba", 3: "Os melhores" };
 const tierKey = (e) => (e.kind === "membro" ? "u:" + e.user_id : "e:" + e.id);
 const tierOf = (e) => tiers[tierKey(e)] || 2; // sem classificação conta como meia bomba
+// Força no sorteio: média das avaliações (1 a 5); sem votos, usa o tier (1→2, 2→3, 3→4).
+const scoreOf = (e) => { const r = e.kind === "membro" && rateScores[e.user_id]; return r && r.geral != null ? Number(r.geral) : tierOf(e) + 1; };
+const genderOf = (e) => { if (e.kind !== "membro") return ""; const r = rateScores[e.user_id]; if (r && r.gender) return r.gender; const m = members.find((x) => x.id === e.user_id); return (m && m.gender) || ""; };
 function tierPicker(key) {
   const cur = tiers[key];
   return `<span class="tierpick" role="group" aria-label="Tier">${[1, 2, 3].map((t) =>
@@ -857,18 +931,23 @@ function tierPicker(key) {
 
 // Um levantador por time (sorteado entre os marcados). O resto vai do melhor para o
 // iniciante, cada um para o time mais fraco no momento (empate = sorteio).
-function drawTeams(main, n, tierFn = () => 2) {
+// Mulheres primeiro, cada uma para o time com menos mulheres; assim elas ficam divididas por igual.
+function drawTeams(main, n, tierFn = () => 2, genderFn = () => "") {
   const setters = shuffle(main.filter((e) => e.is_setter));
   if (setters.length < n) throw new Error(`Marque pelo menos ${n} levantadores (marcados: ${setters.length}).`);
-  const teams = setters.slice(0, n).map((s) => ({ setter: s.id, players: [], sum: tierFn(s) }));
+  const teams = setters.slice(0, n).map((s) => ({ setter: s.id, players: [], sum: tierFn(s), women: genderFn(s) === "F" ? 1 : 0 }));
   const used = new Set(teams.map((t) => t.setter));
   const cap = Math.ceil(main.length / n);
-  const rest = shuffle(main.filter((e) => !used.has(e.id))).sort((a, b) => tierFn(b) - tierFn(a));
+  const byForce = (a, b) => tierFn(b) - tierFn(a);
+  const others = shuffle(main.filter((e) => !used.has(e.id)));
+  const rest = others.filter((e) => genderFn(e) === "F").sort(byForce).concat(others.filter((e) => genderFn(e) !== "F").sort(byForce));
   for (const e of rest) {
+    const woman = genderFn(e) === "F";
     const open = shuffle(teams.filter((t) => t.players.length + 1 < cap));
-    const pool = open.length ? open : shuffle(teams);
+    let pool = open.length ? open : shuffle(teams);
+    if (woman) { const fewest = Math.min(...pool.map((t) => t.women)); pool = pool.filter((t) => t.women === fewest); }
     const t = pool.reduce((best, x) => (x.sum < best.sum || (x.sum === best.sum && x.players.length < best.players.length) ? x : best));
-    t.players.push(e.id); t.sum += tierFn(e);
+    t.players.push(e.id); t.sum += tierFn(e); if (woman) t.women++;
   }
   return teams.map(({ setter, players }) => ({ setter, players }));
 }
@@ -886,8 +965,8 @@ function teamsSection(l) {
       const e = byId[id];
       return `<li>${e ? esc(e.name) + (e.kind === "membro" && j > 0 ? posTag(e.user_id) : "") : `<i class="muted">saiu da lista</i>`}${j === 0 ? ` <span class="lev">LEV</span>` : ""}</li>`;
     }).join("");
-    const strength = me.is_admin ? [t.setter, ...t.players].reduce((s, id) => s + (byId[id] ? tierOf(byId[id]) : 0), 0) : 0;
-    return `<div class="team ${st.cls}"><h3>${st.name}${me.is_admin ? `<small>força ${strength}</small>` : ""}</h3><ol>${people}</ol></div>`;
+    const strength = me.is_admin ? [t.setter, ...t.players].reduce((s, id) => s + (byId[id] ? scoreOf(byId[id]) : 0), 0) : 0;
+    return `<div class="team ${st.cls}"><h3>${st.name}${me.is_admin ? `<small>força ${strength.toFixed(1)}</small>` : ""}</h3><ol>${people}</ol></div>`;
   }).join("");
   return `<section class="card">
     <h2 class="h2">Times do dia <small>${when ? "sorteado " + when : ""}</small></h2>
@@ -907,11 +986,11 @@ function teamsSheet(l) {
   const ready = full && marked >= n;
   const why = !full ? `A lista precisa estar completa para sortear (${main.length}/${spots}).`
     : marked < n ? `Marque pelo menos ${n} levantadores. Faltam ${n - marked}.` : `Pronto! ${n} times de ${Math.floor(main.length / n)}, um levantador em cada.`;
-  const unrated = main.filter((e) => !tiers[tierKey(e)]).length;
+  const unrated = main.filter((e) => !tiers[tierKey(e)] && !(e.kind === "membro" && rateScores[e.user_id] && rateScores[e.user_id].votos > 0)).length;
   return `<h2 class="h2">Sortear times</h2>
-  <p class="small muted">Marque os <b>levantadores</b> (LEV) e o <b>tier</b> de cada um: <b>1</b> iniciante, <b>2</b> meia bomba, <b>3</b> os melhores. Só organizadores veem o tier. O site lembra tudo para as próximas semanas.</p>
+  <p class="small muted">Marque os <b>levantadores</b> (LEV). A força de cada um vem da <b>média das avaliações</b> (ataque, defesa e saque). Quem ainda não tem voto usa o <b>tier</b>: <b>1</b> iniciante, <b>2</b> meia bomba, <b>3</b> os melhores. As mulheres são divididas por igual entre os times. Só organizadores veem notas e tiers.</p>
   <ol class="rows card flush">${main.map((e) => `<li><div class="rowbtn plain prow">
-    <span class="who"><b>${esc(e.name)}</b>${e.kind !== "membro" ? `<small>${e.kind === "convidado" ? "convidado" : "avulso"}</small>` : ""}</span>
+    <span class="who"><b>${esc(e.name)}</b>${e.kind !== "membro" ? `<small>${e.kind === "convidado" ? "convidado" : "avulso"}</small>` : `<small>${genderOf(e) || "?"} · ${rateScores[e.user_id] && rateScores[e.user_id].votos > 0 ? "nota " + scoreOf(e).toFixed(1) + " (" + rateScores[e.user_id].votos + " votos)" : "sem votos"}</small>`}</span>
     <span class="mini-acts">
       <button type="button" class="pick ${e.is_setter ? "on" : ""}" data-act="toggleSetter" data-list="${l.id}" data-id="${e.id}" aria-pressed="${e.is_setter ? "true" : "false"}">LEV</button>
       ${tierPicker(tierKey(e))}
@@ -1313,6 +1392,31 @@ const actions = {
     if (error) toast(errMsg(error));
   },
   adminTab: (d) => { adminTab = d.tab; render(); },
+  rateStar: (d) => { rateDraft[d.k] = Number(d.v); render(); },
+  sendRate: async (d) => {
+    const v = rateDraft;
+    if (!v.ataque || !v.defesa || !v.saque) return toast("Dê estrelas nos três itens.");
+    const r = await sb.rpc("rate_player", { p_player: d.id, p_ataque: v.ataque, p_defesa: v.defesa, p_saque: v.saque });
+    if (r.error) return toast(errMsg(r.error));
+    rateDraft = {}; ratePending = ratePending.filter((p) => p.id !== d.id);
+    toast(ratePending.length ? `Voto salvo! Faltam ${ratePending.length}.` : "Pronto! Você avaliou todo mundo.");
+    render(); window.scrollTo(0, 0); loadRatings().then(render);
+  },
+  toggleFav: (d) => {
+    if (favIds.includes(d.id)) favIds = favIds.filter((x) => x !== d.id);
+    else if (favIds.length >= 5) return toast("Até 5 pessoas.");
+    else favIds = [...favIds, d.id];
+    render();
+  },
+  saveFavs: () => run(sb.rpc("set_favorites", { p_ids: favIds }), "Favoritos salvos!"),
+  loadVoteLog: async () => {
+    const r = await sb.from("player_ratings").select("rater,ratee,ataque,defesa,saque,created_at").order("created_at");
+    if (r.error) return toast(errMsg(r.error));
+    const nm = (id) => (rateScores[id] ? rateScores[id].name : "?");
+    const rows = (r.data || []).sort((a, b) => nm(a.rater).localeCompare(nm(b.rater), "pt-BR") || nm(a.ratee).localeCompare(nm(b.ratee), "pt-BR"));
+    $("#voteLog").innerHTML = rows.length ? `<div class="table-wrap"><table class="notes"><tr><th>Quem votou</th><th>Em quem</th><th>Atq</th><th>Def</th><th>Saq</th></tr>${rows.map((v) => `<tr><td>${esc(nm(v.rater))}</td><td>${esc(nm(v.ratee))}</td><td>${v.ataque}</td><td>${v.defesa}</td><td>${v.saque}</td></tr>`).join("")}</table></div>` : `<p class="muted">Nenhum voto ainda.</p>`;
+  },
+  setGender: (d) => run(sb.from("profiles").update({ gender: d.val || null }).eq("id", d.id), "Gênero salvo."),
   logout: async () => { closeSheet(); await sb.auth.signOut(); location.hash = ""; },
   join: (d) => run(sb.rpc("join_list", { p_list: d.list }), "Você entrou!"),
   leave: async (d) => { const e = findEntry(d.list, d.id); if (await run(sb.from("entries").delete().eq("id", d.id), (e ? e.name : "") + " saiu da lista.")) closeSheet(); },
@@ -1427,7 +1531,7 @@ const actions = {
   draw: async (d) => {
     const l = findList(d.list); if (!l) return;
     let teams;
-    try { teams = drawTeams(ordered(l).main, teamCount(l), tierOf); } catch (e) { return toast(e.message); }
+    try { teams = drawTeams(ordered(l).main, teamCount(l), scoreOf, genderOf); } catch (e) { return toast(e.message); }
     if ((matches[l.id] || []).length) await sb.from("matches").delete().eq("list_id", l.id);
     if (await run(sb.from("lists").update({ teams, teams_at: new Date().toISOString() }).eq("id", l.id), "Times sorteados!")) {
       l.teams = teams; l.teams_at = new Date().toISOString(); closeSheet(); render();

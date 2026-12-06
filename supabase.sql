@@ -790,3 +790,110 @@ grant execute on function public.admin_add_monthly(uuid) to authenticated;
 grant execute on function public.set_my_profile(text, text) to authenticated;
 grant execute on function public.player_cards() to authenticated;
 grant execute on function public.list_log(uuid) to authenticated;
+
+-- =====================================================================
+-- Avaliação dos jogadores (ataque, defesa, saque de 1 a 5), favoritos e gênero.
+-- Voto secreto e único: cada pessoa avalia cada jogador uma vez (inclusive a si mesma).
+-- Só organizadores veem notas e votos. A média alimenta o sorteio dos times.
+-- =====================================================================
+alter table public.profiles add column if not exists gender text;
+-- contas extras da mesma pessoa ficam fora da avaliação
+alter table public.profiles add column if not exists rateable boolean not null default true;
+do $$ begin
+  alter table public.profiles add constraint profiles_gender_check check (gender is null or gender in ('M', 'F'));
+exception when duplicate_object then null; end $$;
+
+create table if not exists public.player_ratings (
+  rater uuid not null references public.profiles on delete cascade,
+  ratee uuid not null references public.profiles on delete cascade,
+  ataque smallint not null check (ataque between 1 and 5),
+  defesa smallint not null check (defesa between 1 and 5),
+  saque smallint not null check (saque between 1 and 5),
+  created_at timestamptz not null default now(),
+  primary key (rater, ratee)
+);
+alter table public.player_ratings enable row level security;
+drop policy if exists "avaliação: só admin vê" on public.player_ratings;
+create policy "avaliação: só admin vê" on public.player_ratings for select to authenticated using (public.is_admin());
+
+create table if not exists public.favorites (
+  player uuid not null references public.profiles on delete cascade,
+  fav uuid not null references public.profiles on delete cascade,
+  created_at timestamptz not null default now(),
+  primary key (player, fav),
+  check (player <> fav)
+);
+alter table public.favorites enable row level security;
+drop policy if exists "favoritos: ver os meus" on public.favorites;
+create policy "favoritos: ver os meus" on public.favorites for select to authenticated using (player = auth.uid() or public.is_admin());
+
+-- quem eu ainda não avaliei (eu primeiro, depois os mais novos)
+create or replace function public.rating_pending()
+returns table (id uuid, name text, is_me boolean)
+language sql stable security definer set search_path = public as $$
+  select p.id, p.name, p.id = auth.uid() from profiles p
+  where p.status = 'approved' and p.rateable and public.is_approved()
+    and not exists (select 1 from player_ratings r where r.rater = auth.uid() and r.ratee = p.id)
+  order by (p.id = auth.uid()) desc, p.created_at desc, p.name
+$$;
+
+-- quem aparece para avaliar e para escolher como favorito
+create or replace function public.rating_players()
+returns table (id uuid, name text)
+language sql stable security definer set search_path = public as $$
+  select p.id, p.name from profiles p where p.status = 'approved' and p.rateable and public.is_approved() order by p.name
+$$;
+
+create or replace function public.rate_player(p_player uuid, p_ataque int, p_defesa int, p_saque int) returns void
+language plpgsql security definer set search_path = public as $$
+begin
+  if not is_approved() then raise exception 'Sem acesso.'; end if;
+  if p_ataque not between 1 and 5 or p_defesa not between 1 and 5 or p_saque not between 1 and 5 then
+    raise exception 'Dê de 1 a 5 estrelas em cada item.';
+  end if;
+  if not exists (select 1 from profiles where id = p_player and status = 'approved' and rateable) then raise exception 'Jogador não encontrado.'; end if;
+  insert into player_ratings (rater, ratee, ataque, defesa, saque) values (auth.uid(), p_player, p_ataque, p_defesa, p_saque)
+  on conflict (rater, ratee) do nothing;
+  if not found then raise exception 'Você já avaliou esse jogador. O voto é único.'; end if;
+end $$;
+
+create or replace function public.set_favorites(p_ids uuid[]) returns void
+language plpgsql security definer set search_path = public as $$
+declare ids uuid[];
+begin
+  if not is_approved() then raise exception 'Sem acesso.'; end if;
+  select coalesce(array_agg(distinct x), '{}') into ids from unnest(coalesce(p_ids, '{}')) x where x <> auth.uid();
+  if cardinality(ids) > 5 then raise exception 'Escolha até 5 pessoas.'; end if;
+  if (select count(*) from profiles where id = any(ids) and status = 'approved' and rateable) <> cardinality(ids) then raise exception 'Jogador inválido.'; end if;
+  delete from favorites where player = auth.uid();
+  insert into favorites (player, fav) select auth.uid(), x from unnest(ids) x;
+end $$;
+
+-- notas médias (só organizadores)
+create or replace function public.rating_scores()
+returns table (user_id uuid, name text, gender text, ataque numeric, defesa numeric, saque numeric, geral numeric, votos bigint, propria numeric, rated bigint, favs bigint)
+language plpgsql stable security definer set search_path = public as $$
+begin
+  if not is_admin() then raise exception 'Só organizadores.'; end if;
+  return query
+  select p.id, p.name, p.gender,
+    round(avg(r.ataque), 2), round(avg(r.defesa), 2), round(avg(r.saque), 2),
+    round(avg((r.ataque + r.defesa + r.saque) / 3.0), 2), count(r.rater),
+    round(max(case when r.rater = p.id then (r.ataque + r.defesa + r.saque) / 3.0 end), 2),
+    (select count(*) from player_ratings x where x.rater = p.id),
+    (select count(*) from favorites f where f.fav = p.id)
+  from profiles p left join player_ratings r on r.ratee = p.id
+  where p.status = 'approved' and p.rateable
+  group by p.id order by p.name;
+end $$;
+
+revoke all on function public.rating_pending() from public, anon;
+revoke all on function public.rating_players() from public, anon;
+revoke all on function public.rate_player(uuid, int, int, int) from public, anon;
+revoke all on function public.set_favorites(uuid[]) from public, anon;
+revoke all on function public.rating_scores() from public, anon;
+grant execute on function public.rating_pending() to authenticated;
+grant execute on function public.rating_players() to authenticated;
+grant execute on function public.rate_player(uuid, int, int, int) to authenticated;
+grant execute on function public.set_favorites(uuid[]) to authenticated;
+grant execute on function public.rating_scores() to authenticated;
