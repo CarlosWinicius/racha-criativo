@@ -329,11 +329,13 @@ function pill(paid) {
 function rowHtml(l, e, n, inMain) {
   const mineRow = e.user_id === uid();
   const can = mineRow || me.is_admin;
+  const toRate = e.kind === "membro" && ratePending.some((p) => p.id === e.user_id);
   const inner = `<span class="num">${n}</span>
     <span class="who"><b>${esc(e.name)}${e.kind === "membro" ? posTag(e.user_id) : ""}${e.is_setter ? ` <span class="lev">LEV</span>` : ""}</b>${e.kind === "convidado" ? `<small>convidado de ${esc(e.invited_by)}</small>` : e.kind === "avulso" ? `<small>colocado por ${esc(e.invited_by)}</small>` : e.fixed ? `<small>mensalista</small>` : ""}</span>
-    ${inMain ? pill(e.paid) : ""}${can ? `<span class="chev" aria-hidden="true">›</span>` : ""}`;
+    ${toRate ? `<span class="pill rate" title="Toque para avaliar">⭐ avaliar</span>` : ""}${inMain ? pill(e.paid) : ""}${can || toRate ? `<span class="chev" aria-hidden="true">›</span>` : ""}`;
   return `<li class="${mineRow ? "mine" : ""}">${can
     ? `<button class="rowbtn" type="button" data-act="row" data-list="${l.id}" data-id="${e.id}" aria-label="Opções de ${esc(e.name)}">${inner}</button>`
+    : toRate ? `<button class="rowbtn" type="button" data-act="rateFromList" data-id="${e.user_id}" data-name="${esc(e.name)}" aria-label="Avaliar ${esc(e.name)}">${inner}</button>`
     : `<div class="rowbtn">${inner}</div>`}</li>`;
 }
 
@@ -495,7 +497,7 @@ function openSheet(html) {
   $("#sheetBody").innerHTML = html; $("#sheet").hidden = false; document.body.classList.add("locked");
   const f = $("#sheetBody").querySelector("input:not([type=hidden])"); if (f && window.matchMedia("(pointer:fine)").matches) f.focus();
 }
-function closeSheet() { openTeamsList = null; $("#sheet").hidden = true; document.body.classList.remove("locked"); }
+function closeSheet() { openTeamsList = null; rateSheetFor = null; $("#sheet").hidden = true; document.body.classList.remove("locked"); }
 
 function pixSheet(l) {
   const mine = myPlace(l);
@@ -518,6 +520,9 @@ function rowSheet(l, e) {
   const { main } = ordered(l);
   const inMain = main.some((x) => x.id === e.id);
   const acts = [];
+  if (e.kind === "membro" && ratePending.some((p) => p.id === e.user_id)) {
+    acts.push(`<button class="btn lg" data-act="rateFromList" data-id="${e.user_id}" data-name="${esc(e.name)}">⭐ Avaliar ${mineRow ? "você mesmo" : esc(e.name)}</button>`);
+  }
   if (mineRow && e.kind === "membro" && inMain && (e.paid || "no") === "no") {
     acts.push(`<button class="btn lg yellow" data-act="paid" data-list="${l.id}" data-id="${e.id}">Já paguei</button>`);
     acts.push(`<button class="btn lg ghost" data-act="pix" data-list="${l.id}">Ver chave Pix</button>`);
@@ -867,6 +872,15 @@ function starsRow(it) {
   const cur = rateDraft[it.k] || 0;
   return `<div class="rate-item"><div><b>${it.icon} ${it.name}</b><small>${it.hint}</small></div>
     <div class="stars" role="group" aria-label="${it.name}">${[1, 2, 3, 4, 5].map((v) => `<button type="button" class="${v <= cur ? "on" : ""}" data-act="rateStar" data-k="${it.k}" data-v="${v}" aria-label="${v} de 5" aria-pressed="${v === cur}">★</button>`).join("")}</div></div>`;
+}
+let rateSheetFor = null; // { id, name } quando a avaliação abre pela lista
+function rateSheetHtml() {
+  const p = rateSheetFor;
+  return `<span class="eyebrow">Voto secreto</span>
+    <h2 class="h2">${p.id === uid() ? "Você: " : ""}${esc(p.name)}</h2>
+    ${RATE_ITEMS.map(starsRow).join("")}
+    <button class="btn lg" data-act="sendRate" data-id="${p.id}">Confirmar voto</button>
+    <p class="small muted center">Só os organizadores veem. Cada voto é único e não dá para mudar depois.</p>`;
 }
 function viewRate() {
   const p = ratePending[0];
@@ -1392,7 +1406,8 @@ const actions = {
     if (error) toast(errMsg(error));
   },
   adminTab: (d) => { adminTab = d.tab; render(); },
-  rateStar: (d) => { rateDraft[d.k] = Number(d.v); render(); },
+  rateStar: (d) => { rateDraft[d.k] = Number(d.v); if (rateSheetFor && !$("#sheet").hidden) $("#sheetBody").innerHTML = rateSheetHtml(); else render(); },
+  rateFromList: (d) => { rateDraft = {}; rateSheetFor = { id: d.id, name: d.name }; openSheet(rateSheetHtml()); },
   sendRate: async (d) => {
     const v = rateDraft;
     if (!v.ataque || !v.defesa || !v.saque) return toast("Dê estrelas nos três itens.");
@@ -1400,7 +1415,9 @@ const actions = {
     if (r.error) return toast(errMsg(r.error));
     rateDraft = {}; ratePending = ratePending.filter((p) => p.id !== d.id);
     toast(ratePending.length ? `Voto salvo! Faltam ${ratePending.length}.` : "Pronto! Você avaliou todo mundo.");
-    render(); window.scrollTo(0, 0); loadRatings().then(render);
+    const fromList = rateSheetFor && !$("#sheet").hidden;
+    if (fromList) closeSheet();
+    render(); if (!fromList) window.scrollTo(0, 0); loadRatings().then(render);
   },
   toggleFav: (d) => {
     if (favIds.includes(d.id)) favIds = favIds.filter((x) => x !== d.id);
