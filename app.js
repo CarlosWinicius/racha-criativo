@@ -332,16 +332,31 @@ function avgTag(e) {
   const a = rateAvg[e.user_id];
   return a ? ` <span class="avg" title="Média de ${a.votos} voto(s)">⭐ ${a.geral.toFixed(1).replace(".", ",")}</span>` : ` <span class="avg none" title="Ainda sem votos">⭐ –</span>`;
 }
+const fmt1 = (v) => Number(v).toFixed(1).replace(".", ",");
+function ratingBlock(userId) {
+  const a = rateAvg[userId];
+  if (!a) return `<div class="rating-card none"><span class="big">⭐ –</span><span class="small muted">Ainda sem avaliações</span></div>`;
+  const bar = (icon, name, v) => `<div class="rbar"><span>${icon} ${name}</span><i><b style="width:${(v / 5) * 100}%"></b></i><em>${fmt1(v)}</em></div>`;
+  return `<div class="rating-card">
+    <div class="rtop"><span class="big">⭐ ${fmt1(a.geral)}</span><span class="small muted">média de ${plural(a.votos, "avaliação", "avaliações")}</span></div>
+    ${bar("💥", "Ataque", a.ataque)}${bar("🧤", "Defesa", a.defesa)}${bar("🎯", "Saque", a.saque)}
+  </div>`;
+}
+function profileHead(userId, name) {
+  const c = cardOf(userId), p = posOf(c.posicao);
+  const tags = [c.jersey ? `<span class="jersey">${esc(c.jersey)}</span>` : "", p ? `<span class="ptag">${esc(p.name)}</span>` : ""].filter(Boolean).join(" ");
+  return `<h2 class="h2">${esc(name)}</h2>${tags ? `<p class="small">${tags}</p>` : ""}${ratingBlock(userId)}`;
+}
 function rowHtml(l, e, n, inMain) {
   const mineRow = e.user_id === uid();
-  const can = mineRow || me.is_admin;
+  const can = mineRow || me.is_admin || e.kind === "membro"; // membro abre o perfil
   const toRate = e.kind === "membro" && ratePending.some((p) => p.id === e.user_id);
   const inner = `<span class="num">${n}</span>
     <span class="who"><b>${esc(e.name)}${e.kind === "membro" ? posTag(e.user_id) : ""}${e.is_setter ? ` <span class="lev">LEV</span>` : ""}${avgTag(e)}</b>${e.kind === "convidado" ? `<small>convidado de ${esc(e.invited_by)}</small>` : e.kind === "avulso" ? `<small>colocado por ${esc(e.invited_by)}</small>` : e.fixed ? `<small>mensalista</small>` : ""}</span>
     ${inMain ? pill(e.paid) : ""}${can ? `<span class="chev" aria-hidden="true">›</span>` : ""}`;
   const rateBtn = toRate ? `<button class="ratebtn" type="button" data-act="rateFromList" data-id="${e.user_id}" data-name="${esc(e.name)}" aria-label="Avaliar ${esc(e.name)}">⭐<span>Avaliar</span></button>` : "";
   return `<li class="${mineRow ? "mine" : ""}${toRate ? " has-rate" : ""}">${can
-    ? `<button class="rowbtn" type="button" data-act="row" data-list="${l.id}" data-id="${e.id}" aria-label="Opções de ${esc(e.name)}">${inner}</button>`
+    ? `<button class="rowbtn" type="button" data-act="row" data-list="${l.id}" data-id="${e.id}" aria-label="${e.kind === "membro" ? "Perfil" : "Opções"} de ${esc(e.name)}">${inner}</button>`
     : `<div class="rowbtn">${inner}</div>`}${rateBtn}</li>`;
 }
 
@@ -523,11 +538,15 @@ function pixSheet(l) {
 
 function rowSheet(l, e) {
   const mineRow = e.user_id === uid();
+  const manage = mineRow || me.is_admin;
   const { main } = ordered(l);
   const inMain = main.some((x) => x.id === e.id);
   const acts = [];
   if (e.kind === "membro" && ratePending.some((p) => p.id === e.user_id)) {
     acts.push(`<button class="btn lg" data-act="rateFromList" data-id="${e.user_id}" data-name="${esc(e.name)}">⭐ Avaliar ${mineRow ? "você mesmo" : esc(e.name)}</button>`);
+  }
+  if (!manage) {
+    return `${profileHead(e.user_id, e.name)}${acts.length ? `<div class="stack">${acts.join("")}</div>` : ""}`;
   }
   if (mineRow && e.kind === "membro" && inMain && (e.paid || "no") === "no") {
     acts.push(`<button class="btn lg yellow" data-act="paid" data-list="${l.id}" data-id="${e.id}">Já paguei</button>`);
@@ -540,7 +559,7 @@ function rowSheet(l, e) {
   }
   const label = mineRow && e.kind === "membro" ? "Sair da lista" : mineRow && e.kind === "convidado" ? "Tirar convidado" : "Remover da lista";
   acts.push(`<button class="btn lg ghost danger-txt" data-act="leave" data-list="${l.id}" data-id="${e.id}" data-confirm="Toque de novo para confirmar">${label}</button>`);
-  return `<h2 class="h2">${esc(e.name)}</h2>
+  return `${e.kind === "membro" ? profileHead(e.user_id, e.name) : `<h2 class="h2">${esc(e.name)}</h2>`}
   <p class="small muted">${e.kind === "convidado" ? "Convidado de " + esc(e.invited_by) + " · " : e.kind === "avulso" ? "Colocado por " + esc(e.invited_by) + " · " : ""}entrou às ${new Date(e.created_at).toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit", second: "2-digit" })}</p>
   <div class="stack">${acts.join("")}</div>`;
 }
@@ -557,6 +576,7 @@ function accountSheet() {
   const viaGoogle = ((session.user.app_metadata || {}).providers || []).includes("google");
   return `<h2 class="h2">${esc(me ? me.name : "Sua conta")}</h2>
   <p class="small muted">${viaGoogle ? "Entra com o Google" : "Usuário"}: ${esc(user)}${me && me.is_admin ? " · organizador" : ""}</p>
+  ${me && me.rateable !== false ? `<h3 class="h3">Sua nota</h3>${ratingBlock(uid())}` : ""}
   ${profileFormHtml()}
   ${medalsHtml()}
   ${isStandalone() ? "" : `<div class="stack">
@@ -861,7 +881,7 @@ function shuffle(arr) {
 // ---------- avaliação dos jogadores ----------
 async function loadRatings() {
   const [p, f, all, av, avg] = await Promise.all([sb.rpc("rating_pending"), sb.from("favorites").select("fav").eq("player", uid()), sb.rpc("rating_players"), sb.from("avoids").select("player,other"), sb.rpc("rating_averages")]);
-  if (!avg.error) rateAvg = Object.fromEntries((avg.data || []).map((x) => [x.user_id, { geral: Number(x.geral), votos: Number(x.votos) }]));
+  if (!avg.error) rateAvg = Object.fromEntries((avg.data || []).map((x) => [x.user_id, { geral: Number(x.geral), ataque: Number(x.ataque), defesa: Number(x.defesa), saque: Number(x.saque), votos: Number(x.votos) }]));
   if (!av.error) { const rows = av.data || []; avoidIds = rows.filter((x) => x.player === uid()).map((x) => x.other); avoidPairs = me && me.is_admin ? rows : []; }
   if (!p.error) ratePending = p.data || [];
   if (!all.error) ratePlayers = all.data || [];

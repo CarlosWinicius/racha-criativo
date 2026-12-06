@@ -407,6 +407,15 @@ li.free span:last-child { border: 1.5px dashed var(--border); border-radius: 10p
 .pill.informed { background: var(--warn-bg); color: var(--warn); }
 .avg { display: inline-block; margin-left: 6px; padding: 1px 7px; border-radius: 99px; background: var(--warn-bg); color: var(--warn); font: 700 12px/1.5 var(--body); white-space: nowrap; vertical-align: middle; }
 .avg.none { background: var(--bg2); color: var(--muted); font-weight: 600; }
+.rating-card { margin: 10px 0 14px; padding: 12px 14px; border-radius: 14px; background: var(--bg2); display: grid; gap: 8px; }
+.rating-card.none { grid-template-columns: auto 1fr; align-items: center; gap: 10px; }
+.rating-card .rtop { display: flex; align-items: baseline; gap: 10px; }
+.rating-card .big { font: 800 28px/1 var(--display); color: var(--warn); }
+.rating-card.none .big { color: var(--muted); font-size: 22px; }
+.rbar { display: grid; grid-template-columns: 92px 1fr 32px; align-items: center; gap: 8px; font-size: 14px; }
+.rbar i { height: 8px; border-radius: 99px; background: var(--border); overflow: hidden; }
+.rbar i b { display: block; height: 100%; background: #f6c400; border-radius: 99px; }
+.rbar em { font-style: normal; font-weight: 700; text-align: right; font-variant-numeric: tabular-nums; }
 li.has-rate { display: flex; align-items: center; }
 li.has-rate .rowbtn { flex: 1; min-width: 0; padding-right: 8px; }
 .ratebtn { flex: none; display: inline-flex; align-items: center; gap: 4px; margin-right: 12px; min-height: 36px; padding: 0 12px; border-radius: 99px; border: 0; background: #f6c400; color: #1a1300; font: 700 13px/1 var(--body); cursor: pointer; }
@@ -508,6 +517,6 @@ li.has-rate .rowbtn { flex: 1; min-width: 0; padding-right: 8px; }
 
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.min.js"></script>
 <script src="config.js?v=1794799932502"></script>
-<script src="app.js?v=1796524627571"></script>
+<script src="app.js?v=1796524731291"></script>
 </body>
 </html>
