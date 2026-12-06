@@ -305,7 +305,7 @@ function viewHome() {
     <h1 class="title">Próximos jogos</h1>
   </section>
   <a class="rank-link" href="#ranking"><span aria-hidden="true">🏅</span><span><b>Ranking</b><small>Quem tem mais conquistas no racha</small></span><span class="chev" aria-hidden="true">›</span></a>
-  <a class="rank-link" href="#avaliar"><span aria-hidden="true">⭐</span><span><b>Avaliar jogadores${allPending().length ? ` <span class="badge">${allPending().length}</span>` : ""}</b><small>${allPending().length ? "Voto secreto: ataque, defesa e saque" : "Tudo avaliado. Escolha seus favoritos"}</small></span><span class="chev" aria-hidden="true">›</span></a>
+  <a class="rank-link" href="#avaliar"><span aria-hidden="true">⭐</span><span><b>Avaliar jogadores${allPending().length ? ` <span class="badge">${allPending().length}</span>` : ""}</b><small>${allPending().length ? "Voto secreto: ataque, defesa e saque" : "Tudo avaliado ✅"}</small></span><span class="chev" aria-hidden="true">›</span></a>
   <a class="rank-link" href="#numeros"><span aria-hidden="true">📊</span><span><b>Racha em números</b><small>Presença, placar, caixa e retrospectiva do mês</small></span><span class="chev" aria-hidden="true">›</span></a>
   ${up.length ? `<div class="games">${cards}</div>` : `
   <div class="empty card">
@@ -950,7 +950,7 @@ function viewRate() {
       <div class="fav-grid">${people.map((c) => `<button type="button" class="fav avoid ${avoidIds.includes(c.user_id) ? "on" : ""}" data-act="toggleAvoid" data-id="${c.user_id}" aria-pressed="${avoidIds.includes(c.user_id)}">${esc(c.name)}</button>`).join("")}</div>
       <button class="btn ghost" data-act="saveAvoids">Salvar (${avoidIds.length}/3)</button>
     </section>`;
-  return `<section class="intro"><span class="eyebrow">Voto secreto</span><h1 class="title">Avaliar jogadores</h1></section>${rateCard}${favCard}${avoidCard}`;
+  return `<section class="intro"><span class="eyebrow">Voto secreto</span><h1 class="title">Avaliar jogadores</h1></section>${rateCard}`;
 }
 // convidados das listas recentes + os que já têm cadastro
 function guestRows() {
