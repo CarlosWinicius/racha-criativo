@@ -334,6 +334,12 @@ b.pos { color: var(--ok); } b.neg { color: var(--bad); }
 .team h3 { margin: 0; padding: 8px 12px; font: 800 18px/1.1 var(--display); text-transform: uppercase; letter-spacing: .04em; }
 .team ol { margin: 0; padding: 8px 12px 10px 32px; display: grid; gap: 4px; }
 .team li { overflow-wrap: anywhere; }
+.team .pnote { color: var(--muted); font-size: 11px; font-weight: 600; }
+.tstats { display: flex; justify-content: space-between; gap: 4px; padding: 6px 12px 10px; border-top: 1px solid var(--border); font-size: 13px; font-weight: 700; font-variant-numeric: tabular-nums; }
+table.compare td.hi { color: var(--ok); font-weight: 800; }
+table.compare td.lo { color: var(--bad); font-weight: 800; }
+.swap-pick { width: 100%; text-align: left; background: none; border: 1px dashed var(--border); border-radius: 8px; padding: 4px 6px; color: inherit; font: inherit; cursor: pointer; }
+.swap-pick.on { background: var(--warn-bg); border: 1.5px solid var(--warn); }
 .t-blue h3 { background: #1d47c8; color: #fff; }
 .t-yellow h3 { background: #f7c600; color: #1a1400; }
 .t-white h3 { background: #f4f6fb; color: #141a2e; border-bottom: 1px solid var(--border); }
@@ -517,6 +523,6 @@ li.has-rate .rowbtn { flex: 1; min-width: 0; padding-right: 8px; }
 
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.min.js"></script>
 <script src="config.js?v=1794799932502"></script>
-<script src="app.js?v=1796525802128"></script>
+<script src="app.js?v=1796526086798"></script>
 </body>
 </html>

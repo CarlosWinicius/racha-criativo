@@ -964,10 +964,10 @@ function adminNotes() {
         <td>${f(g.votos ? g.ataque : null)}</td><td>${f(g.votos ? g.defesa : null)}</td><td>${f(g.votos ? g.saque : null)}</td><td><b>${f(g.geral)}</b></td><td>${g.votos || 0}</td></tr>`).join("")}
     </table></div>` : `<p class="muted">Nenhum convidado nas listas.</p>`}
   </section>
-  <section class="card"><h2 class="h2">🗳️ Votos individuais</h2>
-    <p class="small muted">Quem votou em quem, com as notas. Só organizadores veem.</p>
+  ${isOwner() ? `<section class="card"><h2 class="h2">🗳️ Votos individuais</h2>
+    <p class="small muted">Quem votou em quem, com as notas. Só você vê.</p>
     <button class="btn ghost" data-act="loadVoteLog">Mostrar votos</button><div id="voteLog"></div>
-  </section>`;
+  </section>` : ""}`;
 }
 
 // ---------- tiers (só admin) ----------
@@ -981,6 +981,20 @@ const tierKey = (e) => (e.kind === "membro" ? "u:" + e.user_id : "e:" + e.id);
 const tierOf = (e) => tiers[tierKey(e)] || 2; // sem classificação conta como meia bomba
 // Força no sorteio: média das avaliações (1 a 5); sem votos, usa o tier (1→2, 2→3, 3→4).
 const scoreOf = (e) => { const r = e.kind === "membro" ? rateScores[e.user_id] : guestAvg[gKey(e.name)]; return r && r.geral != null ? Number(r.geral) : 3; }; // sem votos = 3 (meio da escala)
+// notas por item (1 a 5); sem votos = 3 em tudo
+function attrsOf(e) {
+  const r = e.kind === "membro" ? rateScores[e.user_id] : guestAvg[gKey(e.name)];
+  if (!r || r.geral == null) return { geral: 3, ataque: 3, defesa: 3, saque: 3, sem: true };
+  return { geral: Number(r.geral), ataque: Number(r.ataque), defesa: Number(r.defesa), saque: Number(r.saque) };
+}
+function teamStats(ids, byId) {
+  const ps = ids.map((id) => byId[id]).filter(Boolean).map(attrsOf);
+  const avg = (k) => (ps.length ? ps.reduce((s, x) => s + x[k], 0) / ps.length : 0);
+  return { geral: avg("geral"), ataque: avg("ataque"), defesa: avg("defesa"), saque: avg("saque"), soma: ps.reduce((s, x) => s + x.geral, 0), sem: ps.filter((x) => x.sem).length };
+}
+let swapMode = null, swapSel = null; // troca manual de jogadores (organizador)
+const OWNER_IDS = ["aa2b9e5d-ec43-497d-bb09-6e991756124a", "48a72649-62e5-4a30-9118-ecef17bd0d4b", "643d9258-0d11-4d48-9565-6349993f2215"]; // contas do Carlos Winicius
+const isOwner = () => OWNER_IDS.includes(uid());
 const votesOf = (e) => { const r = e.kind === "membro" ? rateScores[e.user_id] : guestAvg[gKey(e.name)]; return r && r.geral != null ? Number(r.votos) : 0; };
 const genderOf = (e) => { if (e.kind !== "membro") { const g = guestAvg[gKey(e.name)]; return (g && g.gender) || ""; } const r = rateScores[e.user_id]; if (r && r.gender) return r.gender; const m = members.find((x) => x.id === e.user_id); return (m && m.gender) || ""; };
 function tierPicker(key) {
@@ -1038,20 +1052,36 @@ function teamsSection(l) {
   const when = l.teams_at ? new Date(l.teams_at).toLocaleString("pt-BR", { day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" }) : "";
   const cards = l.teams.map((t, i) => {
     const st = TEAM_STYLES[i % TEAM_STYLES.length];
+    const swapping = me.is_admin && swapMode === l.id;
     const people = [t.setter, ...t.players].map((id, j) => {
       const e = byId[id];
-      return `<li>${e ? esc(e.name) + (e.kind === "membro" && j > 0 ? posTag(e.user_id) : "") : `<i class="muted">saiu da lista</i>`}${j === 0 ? ` <span class="lev">LEV</span>` : ""}</li>`;
+      const label = `${e ? esc(e.name) + (e.kind === "membro" && j > 0 ? posTag(e.user_id) : "") : `<i class="muted">saiu da lista</i>`}${j === 0 ? ` <span class="lev">LEV</span>` : ""}${me.is_admin && e ? ` <small class="pnote">${attrsOf(e).sem ? "–" : fmt1(attrsOf(e).geral)}</small>` : ""}`;
+      const sel = swapping && swapSel && swapSel.t === i && swapSel.j === j;
+      return `<li>${swapping ? `<button type="button" class="swap-pick ${sel ? "on" : ""}" data-act="swapPick" data-list="${l.id}" data-t="${i}" data-j="${j}">${label}</button>` : label}</li>`;
     }).join("");
-    const strength = me.is_admin ? [t.setter, ...t.players].reduce((s, id) => s + (byId[id] ? scoreOf(byId[id]) : 0), 0) : 0;
-    return `<div class="team ${st.cls}"><h3>${st.name}${me.is_admin ? `<small>força ${strength.toFixed(1)}</small>` : ""}</h3><ol>${people}</ol></div>`;
+    const ts = me.is_admin ? teamStats([t.setter, ...t.players], byId) : null;
+    return `<div class="team ${st.cls}"><h3>${st.name}${ts ? `<small>média ${fmt1(ts.geral)}</small>` : ""}</h3><ol>${people}</ol>${ts ? `<div class="tstats"><span>💥 ${fmt1(ts.ataque)}</span><span>🧤 ${fmt1(ts.defesa)}</span><span>🎯 ${fmt1(ts.saque)}</span></div>` : ""}</div>`;
   }).join("");
+  const compare = me.is_admin ? (() => {
+    const st = l.teams.map((t) => teamStats([t.setter, ...t.players], byId));
+    const rowsC = [["Geral", "geral"], ["💥 Ataque", "ataque"], ["🧤 Defesa", "defesa"], ["🎯 Saque", "saque"]].map(([nm, k]) => {
+      const vals = st.map((x) => x[k]), hi = Math.max(...vals), lo = Math.min(...vals);
+      return `<tr><td>${nm}</td>${vals.map((v) => `<td class="${hi - lo >= 0.05 && v === hi ? "hi" : hi - lo >= 0.05 && v === lo ? "lo" : ""}">${fmt1(v)}</td>`).join("")}<td class="muted">${fmt1(hi - lo)}</td></tr>`;
+    }).join("");
+    const sem = st.reduce((s, x) => s + x.sem, 0);
+    return `<div class="table-wrap"><table class="notes compare"><tr><th>Média</th>${l.teams.map((_, i) => `<th>${TEAM_STYLES[i % TEAM_STYLES.length].name.replace("Time ", "")}</th>`).join("")}<th>Dif.</th></tr>${rowsC}</table></div>
+      ${sem ? `<p class="small muted">${sem} sem votos (contam como 3).</p>` : ""}`;
+  })() : "";
   return `<section class="card">
     <h2 class="h2">Times do dia <small>${when ? "sorteado " + when : ""}</small></h2>
     ${stale ? `<div class="notice warn">A lista mudou depois do sorteio.${me.is_admin ? " Sorteie de novo." : " Os times podem mudar."}</div>` : ""}
+    ${me.is_admin && swapMode === l.id ? `<div class="notice">Toque em um jogador e depois em outro de outro time para trocar. Levantador troca com levantador.</div>` : ""}
     <div class="teams">${cards}</div>
+    ${compare}
     <div class="tools">
       <button class="btn ghost" data-act="copyTeams" data-list="${l.id}">Copiar times</button>
-      ${me.is_admin ? `<button class="btn ghost" data-act="teams" data-list="${l.id}">Sortear de novo</button>` : ""}
+      ${me.is_admin ? `<button class="btn ${swapMode === l.id ? "yellow" : "ghost"}" data-act="swapMode" data-list="${l.id}">${swapMode === l.id ? "Concluir trocas" : "Trocar jogadores"}</button>
+      <button class="btn ghost" data-act="teams" data-list="${l.id}">Sortear de novo</button>` : ""}
     </div>
   </section>`;
 }
@@ -1487,11 +1517,32 @@ const actions = {
     render(); if (!fromList) window.scrollTo(0, 0); loadRatings().then(render);
   },
   loadVoteLog: async () => {
-    const r = await sb.from("player_ratings").select("rater,ratee,ataque,defesa,saque,created_at").order("created_at");
+    const [r, g] = await Promise.all([
+      sb.from("player_ratings").select("rater,ratee,ataque,defesa,saque"),
+      sb.from("guest_ratings").select("rater,ataque,defesa,saque,guests(name)"),
+    ]);
     if (r.error) return toast(errMsg(r.error));
-    const nm = (id) => (rateScores[id] ? rateScores[id].name : "?");
-    const rows = (r.data || []).sort((a, b) => nm(a.rater).localeCompare(nm(b.rater), "pt-BR") || nm(a.ratee).localeCompare(nm(b.ratee), "pt-BR"));
-    $("#voteLog").innerHTML = rows.length ? `<div class="table-wrap"><table class="notes"><tr><th>Quem votou</th><th>Em quem</th><th>Atq</th><th>Def</th><th>Saq</th></tr>${rows.map((v) => `<tr><td>${esc(nm(v.rater))}</td><td>${esc(nm(v.ratee))}</td><td>${v.ataque}</td><td>${v.defesa}</td><td>${v.saque}</td></tr>`).join("")}</table></div>` : `<p class="muted">Nenhum voto ainda.</p>`;
+    const nm = (id) => ((members.find((m) => m.id === id) || rateScores[id] || {}).name || "?");
+    const rows = (r.data || []).map((v) => ({ ...v, a: nm(v.rater), b: nm(v.ratee) }))
+      .concat((g.data || []).map((v) => ({ ...v, a: nm(v.rater), b: (v.guests && v.guests.name ? v.guests.name : "?") + " (sem conta)" })))
+      .sort((x, y) => x.a.localeCompare(y.a, "pt-BR") || x.b.localeCompare(y.b, "pt-BR"));
+    $("#voteLog").innerHTML = rows.length ? `<div class="table-wrap"><table class="notes"><tr><th>Quem votou</th><th>Em quem</th><th>Atq</th><th>Def</th><th>Saq</th></tr>${rows.map((v) => `<tr><td>${esc(v.a)}</td><td>${esc(v.b)}</td><td>${v.ataque}</td><td>${v.defesa}</td><td>${v.saque}</td></tr>`).join("")}</table></div>` : `<p class="muted">Nenhum voto ainda.</p>`;
+  },
+  swapMode: (d) => { swapMode = swapMode === d.list ? null : d.list; swapSel = null; render(); },
+  swapPick: async (d) => {
+    const l = findList(d.list); if (!l || !Array.isArray(l.teams)) return;
+    const t = Number(d.t), j = Number(d.j);
+    if (!swapSel || swapSel.t === t) { swapSel = swapSel && swapSel.t === t && swapSel.j === j ? null : { t, j }; return render(); }
+    const a = swapSel; swapSel = null;
+    if ((a.j === 0) !== (j === 0)) { render(); return toast("Levantador troca só com levantador."); }
+    const teams = l.teams.map((x) => ({ setter: x.setter, players: [...x.players] }));
+    const get = (p) => (p.j === 0 ? teams[p.t].setter : teams[p.t].players[p.j - 1]);
+    const put = (p, v) => { if (p.j === 0) teams[p.t].setter = v; else teams[p.t].players[p.j - 1] = v; };
+    const va = get(a), vb = get({ t, j }); put(a, vb); put({ t, j }, va);
+    const prev = l.teams; l.teams = teams; render();
+    const r = await sb.from("lists").update({ teams }).eq("id", l.id);
+    if (r.error) { l.teams = prev; render(); return toast(errMsg(r.error)); }
+    toast("Troca salva.");
   },
   setGuestGender: (d) => run(sb.rpc("admin_set_guest_gender", { p_name: d.name, p_gender: d.val || null }), "Gênero salvo."),
   setGender: (d) => run(sb.from("profiles").update({ gender: d.val || null }).eq("id", d.id), "Gênero salvo."),

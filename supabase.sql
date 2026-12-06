@@ -1037,3 +1037,15 @@ grant execute on function public.rate_guest(text, int, int, int) to authenticate
 grant execute on function public.my_guest_rated() to authenticated;
 grant execute on function public.guest_averages() to authenticated;
 grant execute on function public.admin_set_guest_gender(text, text) to authenticated;
+
+-- quem votou em quem: só as contas do Carlos Winicius
+create or replace function public.is_owner() returns boolean
+language sql stable as $$
+  select auth.uid() in ('aa2b9e5d-ec43-497d-bb09-6e991756124a', '48a72649-62e5-4a30-9118-ecef17bd0d4b', '643d9258-0d11-4d48-9565-6349993f2215')
+$$;
+drop policy if exists "avaliação: só admin vê" on public.player_ratings;
+drop policy if exists "avaliação: só o dono vê" on public.player_ratings;
+create policy "avaliação: só o dono vê" on public.player_ratings for select to authenticated using (public.is_owner());
+drop policy if exists "avaliação convidado: só admin vê" on public.guest_ratings;
+drop policy if exists "avaliação convidado: só o dono vê" on public.guest_ratings;
+create policy "avaliação convidado: só o dono vê" on public.guest_ratings for select to authenticated using (public.is_owner());
