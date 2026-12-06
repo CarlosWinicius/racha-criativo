@@ -332,11 +332,11 @@ function rowHtml(l, e, n, inMain) {
   const toRate = e.kind === "membro" && ratePending.some((p) => p.id === e.user_id);
   const inner = `<span class="num">${n}</span>
     <span class="who"><b>${esc(e.name)}${e.kind === "membro" ? posTag(e.user_id) : ""}${e.is_setter ? ` <span class="lev">LEV</span>` : ""}</b>${e.kind === "convidado" ? `<small>convidado de ${esc(e.invited_by)}</small>` : e.kind === "avulso" ? `<small>colocado por ${esc(e.invited_by)}</small>` : e.fixed ? `<small>mensalista</small>` : ""}</span>
-    ${toRate ? `<span class="pill rate" title="Toque para avaliar">⭐ avaliar</span>` : ""}${inMain ? pill(e.paid) : ""}${can || toRate ? `<span class="chev" aria-hidden="true">›</span>` : ""}`;
-  return `<li class="${mineRow ? "mine" : ""}">${can
+    ${inMain ? pill(e.paid) : ""}${can ? `<span class="chev" aria-hidden="true">›</span>` : ""}`;
+  const rateBtn = toRate ? `<button class="ratebtn" type="button" data-act="rateFromList" data-id="${e.user_id}" data-name="${esc(e.name)}" aria-label="Avaliar ${esc(e.name)}">⭐<span>Avaliar</span></button>` : "";
+  return `<li class="${mineRow ? "mine" : ""}${toRate ? " has-rate" : ""}">${can
     ? `<button class="rowbtn" type="button" data-act="row" data-list="${l.id}" data-id="${e.id}" aria-label="Opções de ${esc(e.name)}">${inner}</button>`
-    : toRate ? `<button class="rowbtn" type="button" data-act="rateFromList" data-id="${e.user_id}" data-name="${esc(e.name)}" aria-label="Avaliar ${esc(e.name)}">${inner}</button>`
-    : `<div class="rowbtn">${inner}</div>`}</li>`;
+    : `<div class="rowbtn">${inner}</div>`}${rateBtn}</li>`;
 }
 
 function viewList(id) {

@@ -405,7 +405,11 @@ li.free span:last-child { border: 1.5px dashed var(--border); border-radius: 10p
 .pill { font-size: 11px; font-weight: 700; padding: 3px 8px; border-radius: 99px; text-transform: uppercase; letter-spacing: .04em; white-space: nowrap; }
 .pill.no { background: var(--bad-bg); color: var(--bad); }
 .pill.informed { background: var(--warn-bg); color: var(--warn); }
-.pill.rate { background: var(--warn-bg); color: var(--warn); margin-right: 4px; }
+li.has-rate { display: flex; align-items: center; }
+li.has-rate .rowbtn { flex: 1; min-width: 0; padding-right: 8px; }
+.ratebtn { flex: none; display: inline-flex; align-items: center; gap: 4px; margin-right: 12px; min-height: 36px; padding: 0 12px; border-radius: 99px; border: 0; background: #f6c400; color: #1a1300; font: 700 13px/1 var(--body); cursor: pointer; }
+.ratebtn:active { transform: scale(.96); }
+@media (max-width: 380px) { .ratebtn span { display: none; } .ratebtn { padding: 0 10px; } }
 .pill.confirmed { background: var(--ok-bg); color: var(--ok); }
 .tools { display: flex; gap: 8px; flex-wrap: wrap; }
 .tools .btn { flex: 1 1 auto; }
@@ -502,6 +506,6 @@ li.free span:last-child { border: 1.5px dashed var(--border); border-radius: 10p
 
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.min.js"></script>
 <script src="config.js?v=1794799932502"></script>
-<script src="app.js?v=1794803295290"></script>
+<script src="app.js?v=1796524207169"></script>
 </body>
 </html>
