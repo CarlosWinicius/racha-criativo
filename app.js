@@ -51,6 +51,7 @@ let votes = {}; // { [listId]: { mine, results: [{entry_id, votes}], total, clos
 let polls = [], pollMine = {}, pollRes = {}, pollWins = []; // votações por tipo
 let googleOn = false; // login com Google ligado no Supabase?
 let tiers = {}; // só para admins: { "u:<pessoa>": 1..3, "e:<inscrição>": 1..3 }
+let rateAvg = {}; // { [userId]: { geral, votos } } para todos
 let ratePending = [], ratePlayers = [], favIds = [], avoidIds = [], avoidPairs = [], rateScores = {}, rateDraft = {}; // avaliação dos jogadores
 let route = parseRoute(), authTab = "login", adminTab = "lists";
 let channel = null;
@@ -326,12 +327,17 @@ function pill(paid) {
   const t = { no: "não pagou", informed: "aguardando", confirmed: "pago" }[paid || "no"];
   return `<span class="pill ${paid || "no"}">${t}</span>`;
 }
+function avgTag(e) {
+  if (e.kind !== "membro") return "";
+  const a = rateAvg[e.user_id];
+  return a ? ` <span class="avg" title="Média de ${a.votos} voto(s)">⭐ ${a.geral.toFixed(1).replace(".", ",")}</span>` : ` <span class="avg none" title="Ainda sem votos">⭐ –</span>`;
+}
 function rowHtml(l, e, n, inMain) {
   const mineRow = e.user_id === uid();
   const can = mineRow || me.is_admin;
   const toRate = e.kind === "membro" && ratePending.some((p) => p.id === e.user_id);
   const inner = `<span class="num">${n}</span>
-    <span class="who"><b>${esc(e.name)}${e.kind === "membro" ? posTag(e.user_id) : ""}${e.is_setter ? ` <span class="lev">LEV</span>` : ""}</b>${e.kind === "convidado" ? `<small>convidado de ${esc(e.invited_by)}</small>` : e.kind === "avulso" ? `<small>colocado por ${esc(e.invited_by)}</small>` : e.fixed ? `<small>mensalista</small>` : ""}</span>
+    <span class="who"><b>${esc(e.name)}${e.kind === "membro" ? posTag(e.user_id) : ""}${e.is_setter ? ` <span class="lev">LEV</span>` : ""}${avgTag(e)}</b>${e.kind === "convidado" ? `<small>convidado de ${esc(e.invited_by)}</small>` : e.kind === "avulso" ? `<small>colocado por ${esc(e.invited_by)}</small>` : e.fixed ? `<small>mensalista</small>` : ""}</span>
     ${inMain ? pill(e.paid) : ""}${can ? `<span class="chev" aria-hidden="true">›</span>` : ""}`;
   const rateBtn = toRate ? `<button class="ratebtn" type="button" data-act="rateFromList" data-id="${e.user_id}" data-name="${esc(e.name)}" aria-label="Avaliar ${esc(e.name)}">⭐<span>Avaliar</span></button>` : "";
   return `<li class="${mineRow ? "mine" : ""}${toRate ? " has-rate" : ""}">${can
@@ -854,7 +860,8 @@ function shuffle(arr) {
 }
 // ---------- avaliação dos jogadores ----------
 async function loadRatings() {
-  const [p, f, all, av] = await Promise.all([sb.rpc("rating_pending"), sb.from("favorites").select("fav").eq("player", uid()), sb.rpc("rating_players"), sb.from("avoids").select("player,other")]);
+  const [p, f, all, av, avg] = await Promise.all([sb.rpc("rating_pending"), sb.from("favorites").select("fav").eq("player", uid()), sb.rpc("rating_players"), sb.from("avoids").select("player,other"), sb.rpc("rating_averages")]);
+  if (!avg.error) rateAvg = Object.fromEntries((avg.data || []).map((x) => [x.user_id, { geral: Number(x.geral), votos: Number(x.votos) }]));
   if (!av.error) { const rows = av.data || []; avoidIds = rows.filter((x) => x.player === uid()).map((x) => x.other); avoidPairs = me && me.is_admin ? rows : []; }
   if (!p.error) ratePending = p.data || [];
   if (!all.error) ratePlayers = all.data || [];

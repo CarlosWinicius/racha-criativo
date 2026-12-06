@@ -928,3 +928,15 @@ end $$;
 
 revoke all on function public.set_avoids(uuid[]) from public, anon;
 grant execute on function public.set_avoids(uuid[]) to authenticated;
+
+-- média geral de cada jogador (sem expor votos individuais), mostrada na lista
+create or replace function public.rating_averages()
+returns table (user_id uuid, geral numeric, votos bigint)
+language sql stable security definer set search_path = public as $$
+  select r.ratee, round(avg((r.ataque + r.defesa + r.saque) / 3.0), 1), count(*)
+  from player_ratings r join profiles p on p.id = r.ratee
+  where p.status = 'approved' and p.rateable and public.is_approved()
+  group by r.ratee
+$$;
+revoke all on function public.rating_averages() from public, anon;
+grant execute on function public.rating_averages() to authenticated;
